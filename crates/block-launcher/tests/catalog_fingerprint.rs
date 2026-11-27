@@ -2,7 +2,7 @@ mod common;
 
 use block_launcher::{
     catalog::{Catalog, InstanceConfiguration, TargetSource},
-    game_import::GameDataEvidence,
+    game_import::{DiscoveryRoots, discover},
     recipe::RuntimeSelection,
 };
 use std::fs;
@@ -60,27 +60,52 @@ fn fingerprint_changes_for_each_launch_input_and_installed_manifest_content() ->
 fn existing_fingerprint_tracks_parent_content_and_rejects_unsafe_chains() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let source = root.path().join("minecraft");
-    common::candidate(&source, "parent", GameDataEvidence::Unknown)?;
-    let candidate = common::candidate(&source, "child", GameDataEvidence::Unknown)?;
-    let child = source.join("versions/child/child.json");
-    let parent = source.join("versions/parent/parent.json");
-    fs::write(&child, br#"{"id":"child","inheritsFrom":"parent"}"#)?;
+    let child_id = "fabric-loader-0.15.11-1.20.1";
+    let parent_id = "1.20.1";
+    let child = source.join("versions").join(child_id);
+    let base = source.join("versions").join(parent_id);
+    fs::create_dir_all(&child)?;
+    fs::create_dir_all(&base)?;
+    let parent = base.join(format!("{parent_id}.json"));
+    fs::write(
+        &parent,
+        br#"{"id":"1.20.1","type":"release","mainClass":"net.minecraft.client.main.Main"}"#,
+    )?;
+    fs::write(
+        child.join(format!("{child_id}.json")),
+        serde_json::to_vec(&serde_json::json!({
+            "id":child_id,"inheritsFrom":parent_id,"mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient"
+        }))?,
+    )?;
+    let report = discover(&DiscoveryRoots {
+        adjacent_minecraft: Some(source.clone()),
+        official_launcher: None,
+    });
+    let candidate = report
+        .candidates
+        .iter()
+        .find(|c| c.version_id.as_deref() == Some(child_id))
+        .ok_or_else(|| anyhow::anyhow!("missing discovered child"))?;
     let catalog = Catalog::open(root.path().join("block"))?;
     let instance = catalog.register_existing(
-        &candidate,
+        candidate,
         InstanceConfiguration {
             name: "Inherited".into(),
-            game_directory: source.join("versions/child"),
+            game_directory: child,
+            target_id: "fabric-0.15.11".into(),
             ..Default::default()
         },
     )?;
     let snapshot = catalog.snapshot()?;
     let before = snapshot.launch_fingerprint(&instance.id)?;
-    fs::write(&parent, br#"{"id":"parent","mainClass":"Changed"}"#)?;
+    fs::write(&parent, br#"{"id":"1.20.1","mainClass":"Changed"}"#)?;
     assert_ne!(snapshot.launch_fingerprint(&instance.id)?, before);
-    fs::write(&parent, br#"{"id":"parent","inheritsFrom":"child"}"#)?;
+    fs::write(
+        &parent,
+        serde_json::to_vec(&serde_json::json!({"id":parent_id,"inheritsFrom":child_id}))?,
+    )?;
     assert!(snapshot.launch_fingerprint(&instance.id).is_err());
-    fs::write(&parent, br#"{"id":"parent","inheritsFrom":"../outside"}"#)?;
+    fs::write(&parent, br#"{"id":"1.20.1","inheritsFrom":"../outside"}"#)?;
     assert!(snapshot.launch_fingerprint(&instance.id).is_err());
     fs::write(&parent, vec![b' '; 8 * 1024 * 1024 + 1])?;
     assert!(snapshot.launch_fingerprint(&instance.id).is_err());

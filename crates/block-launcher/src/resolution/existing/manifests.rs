@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, fs, path::Path};
+use std::path::Path;
 
 use anyhow::{Context as _, ensure};
 use serde_json::Value;
@@ -20,92 +20,30 @@ pub(super) struct Chain {
 }
 
 pub(super) fn read_chain(root: &Path, selected: &str) -> anyhow::Result<Chain> {
-    let mut current = selected.to_owned();
     let mut documents = Vec::new();
-    let mut visited = BTreeSet::new();
     let mut digest = Sha1::new();
     let mut files = Vec::new();
-    let mut total = 0_u64;
     let mut client_id = None;
-    loop {
-        crate::executor::confined_path(root, &current)?;
-        ensure!(
-            !current.contains('/')
-                && !matches!(current.as_str(), "latest-release" | "latest-snapshot"),
-            "Unsafe concrete version ID"
-        );
-        ensure!(
-            visited.len() < 16 && visited.insert(current.clone()),
-            ExistingSourceFailure::mark(
-                root,
-                anyhow::anyhow!("Existing version inheritance is cyclic or too deep")
-            )
-        );
-        let path = root
-            .join("versions")
-            .join(&current)
-            .join(format!("{current}.json"));
-        let size = fs::metadata(&path)
-            .with_context(|| format!("Missing existing version metadata: {}", path.display()))
-            .map_err(|error| ExistingSourceFailure::mark(&path, error))?
-            .len();
-        ensure!(
-            size <= 8 * 1024 * 1024,
-            ExistingSourceFailure::mark(
-                &path,
-                anyhow::anyhow!("Existing version metadata is too large")
-            )
-        );
-        let file = ExistingResource::capture(path.clone())?;
-        let bytes = file.read_verified(8 * 1024 * 1024)?;
-        total = total
-            .checked_add(u64::try_from(bytes.len())?)
-            .context("Metadata size overflow")?;
-        ensure!(
-            total <= 32 * 1024 * 1024,
-            ExistingSourceFailure::mark(
-                root,
-                anyhow::anyhow!("Existing inheritance chain is too large")
-            )
-        );
-        let value: Value = serde_json::from_slice(&bytes)
-            .with_context(|| format!("Invalid existing version metadata: {}", path.display()))
-            .map_err(|error| ExistingSourceFailure::mark(&path, error))?;
-        ensure!(
-            value.is_object() && value.get("id").and_then(Value::as_str) == Some(current.as_str()),
-            ExistingSourceFailure::mark(
-                &path,
-                anyhow::anyhow!("Existing version metadata ID mismatch")
-            )
-        );
-        ensure!(
-            value.get("patches").is_none() && value.get("processors").is_none(),
-            "Unsupported existing launcher format; installed version metadata is required"
-        );
-        digest.update(serde_json::to_vec(&current)?);
-        digest.update(Sha1::digest(&bytes));
-        files.push(file);
+    for doc in crate::game_import::chain::read_chain(root, selected)
+        .map_err(|error| ExistingSourceFailure::chain(root, error))?
+    {
         if client_id.is_none() {
-            if let Some(jar) = value.get("jar") {
+            if let Some(jar) = doc.value.get("jar") {
                 let jar = jar.as_str().context("Invalid inherited client ID")?;
                 crate::executor::confined_path(root, jar)?;
                 ensure!(!jar.contains('/'), "Unsafe inherited client ID");
                 client_id = Some(jar.to_owned());
-            } else if value.pointer("/downloads/client").is_some() {
-                client_id = Some(current.clone());
+            } else if doc.value.pointer("/downloads/client").is_some() {
+                client_id = Some(doc.id().to_owned());
             }
         }
-        let parent = value
-            .get("inheritsFrom")
-            .map(|value| value.as_str().context("Invalid inherited version ID"))
-            .transpose()
-            .map_err(|error| ExistingSourceFailure::mark(&path, error))?
-            .map(str::to_owned);
-        documents.push(value);
-        match parent {
-            Some(parent) => current = parent,
-            None => break,
-        }
+        doc.fingerprint(&mut digest)?;
+        files.push(ExistingResource {
+            path: doc.path,
+            sha1: format!("{:x}", doc.sha1),
+            size: doc.size,
+        });
+        documents.push(doc.value);
     }
     let mut value = documents
         .pop()

@@ -1,167 +1,124 @@
-use super::classification::classify_version;
 use super::{
-    DetectedLoader, LoaderKind, detect_loader, is_known_main_class, looks_like_minecraft_version,
-    minecraft_version_from_id,
+    DetectedLoader, LoaderKind, LocalVersion, chain, classification::classify_version,
+    detect_loader, is_known_main_class, looks_like_minecraft_version, minecraft_version_from_id,
 };
-use std::path::Path;
 use std::{
-    collections::BTreeSet,
     fs::{self, File},
     io::{self, Read as _},
-    path::Component,
+    path::{Component, Path},
 };
-const MAX_VERSION_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_PROFILES: usize = 256;
-const MAX_INHERITANCE_DEPTH: usize = 16;
 
 pub(super) struct VersionMetadata {
+    pub(super) version: Option<LocalVersion>,
     pub(super) minecraft_version: Option<String>,
     pub(super) loader: Option<DetectedLoader>,
     pub(super) warning: Option<String>,
-    pub(super) supported: bool,
-    pub(super) metadata_found: bool,
 }
 
-pub(super) fn resolve_version(metadata_root: &Path, configured: Option<&str>) -> VersionMetadata {
-    let Some(configured) = configured else {
+pub(super) fn resolve_version(root: &Path, selected: Option<&str>) -> VersionMetadata {
+    let Some(id) = selected else {
         return VersionMetadata {
+            version: None,
             minecraft_version: None,
             loader: None,
-            warning: Some("No launch version is configured".into()),
-            supported: false,
-            metadata_found: false,
+            warning: Some("No concrete local version is selected".into()),
         };
     };
-    let resolved_alias = match configured {
-        "latest-release" => latest_version(metadata_root, "release"),
-        "latest-snapshot" => latest_version(metadata_root, "snapshot"),
-        _ => None,
+    let docs = match chain::read_chain(root, id) {
+        Ok(docs) => docs,
+        Err(error) => {
+            let (loader, base) = classify_version(id);
+            let minecraft_version = base.filter(|v| looks_like_minecraft_version(v));
+            let inferred_loader = (error.reason == chain::ChainReason::Missing
+                && error.version == id
+                && (loader.kind != LoaderKind::Vanilla || minecraft_version.is_some()))
+            .then_some(loader);
+            let warning = Some(error.to_string());
+            return VersionMetadata {
+                version: Some(LocalVersion::Invalid {
+                    selected: id.into(),
+                    error,
+                }),
+                warning,
+                loader: inferred_loader,
+                minecraft_version,
+            };
+        }
     };
-    let configured_id = resolved_alias.as_deref().unwrap_or(configured);
-    let versions_dir = metadata_root.join("versions");
-    let mut version_id = configured_id.to_owned();
-    let mut seen = BTreeSet::new();
-    let mut mc_version = None;
-    let mut loader = None;
-    let mut found = false;
-    let mut supported = true;
-    let mut complete = false;
-    for _ in 0..MAX_INHERITANCE_DEPTH {
-        if !safe_version_id(&version_id) || !seen.insert(version_id.clone()) {
-            supported = false;
-            break;
-        }
-        let path = versions_dir
-            .join(&version_id)
-            .join(format!("{version_id}.json"));
-        let Ok(json) = read_json_bounded(&path, MAX_VERSION_BYTES) else {
-            supported = false;
-            break;
-        };
-        found = true;
-        if json
-            .get("id")
-            .is_some_and(|id| id.as_str() != Some(version_id.as_str()))
-            || json
-                .get("inheritsFrom")
-                .is_some_and(|parent| parent.as_str().is_none())
-        {
-            supported = false;
-            break;
-        }
-        let id = json
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(&version_id);
-        let detected = detect_loader(&json, id);
-        let main_class = json
+    match launch_identity(&docs, id) {
+        Ok((minecraft_version, loader)) => VersionMetadata {
+            version: Some(LocalVersion::reviewed(root, id, &docs)),
+            minecraft_version: Some(minecraft_version),
+            loader: Some(loader),
+            warning: None,
+        },
+        Err(error) => VersionMetadata {
+            warning: Some(error.to_string()),
+            version: Some(LocalVersion::Invalid {
+                selected: id.into(),
+                error,
+            }),
+            minecraft_version: None,
+            loader: None,
+        },
+    }
+}
+
+pub(super) fn launch_identity(
+    docs: &[chain::Document],
+    selected: &str,
+) -> Result<(String, DetectedLoader), chain::ChainError> {
+    let unsupported = |version: &str| chain::ChainError {
+        version: version.into(),
+        reason: chain::ChainReason::UnsupportedFormat,
+    };
+    let mut loader: Option<(DetectedLoader, &str)> = None;
+    let mut mc = None;
+    for doc in docs {
+        let detected = detect_loader(&doc.value, doc.id());
+        if doc
+            .value
             .get("mainClass")
             .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
-        if !main_class.is_empty()
-            && !is_known_main_class(main_class)
-            && !detected
-                .as_ref()
-                .is_some_and(|value| value.kind != LoaderKind::Vanilla)
-        {
-            supported = false;
-        }
-        if !looks_like_minecraft_version(id)
+            .is_some_and(|main| !is_known_main_class(main))
             && detected
                 .as_ref()
-                .is_none_or(|value| value.kind == LoaderKind::Vanilla)
-            && json.get("inheritsFrom").is_some()
+                .is_none_or(|d| d.kind == LoaderKind::Vanilla)
         {
-            supported = false;
+            return Err(unsupported(doc.id()));
         }
-        if loader.is_none() {
-            loader = detected.clone();
-        }
-        mc_version = mc_version.or_else(|| minecraft_version_from_id(id));
-        if let Some(inherits) = json.get("inheritsFrom").and_then(serde_json::Value::as_str) {
-            mc_version = mc_version.or_else(|| minecraft_version_from_id(inherits));
-            version_id = inherits.to_owned();
-        } else {
-            if mc_version.is_none() {
-                mc_version = json
-                    .get("inheritsFrom")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(minecraft_version_from_id);
+        if let Some(detected) = detected {
+            match &mut loader {
+                None => loader = Some((detected, doc.id())),
+                Some((child, _)) if child.kind == detected.kind && child.version.is_none() => {
+                    child.version = detected.version;
+                }
+                Some(_) => {}
             }
-            complete = true;
-            break;
         }
+        mc = mc.or_else(|| minecraft_version_from_id(doc.id()));
     }
-    supported &= complete;
-    if !found {
-        let (detected, base) = classify_version(configured_id);
-        let vanilla = detected.kind == LoaderKind::Vanilla;
-        if !vanilla || base.as_deref().is_some_and(looks_like_minecraft_version) {
-            loader = Some(detected);
-        }
-        mc_version = base.filter(|value| looks_like_minecraft_version(value));
-        if vanilla && mc_version.is_none() {
-            supported = false;
-        }
+    let (loader, origin) =
+        loader.ok_or_else(|| unsupported(docs.last().map_or(selected, chain::Document::id)))?;
+    if loader.kind != LoaderKind::Vanilla && loader.version.as_ref().is_none_or(String::is_empty) {
+        return Err(unsupported(origin));
     }
-    if let Some(concrete_id) = resolved_alias.as_deref() {
-        mc_version = mc_version.or_else(|| minecraft_version_from_id(concrete_id));
-        if loader.is_none() {
-            let alias_meta = resolve_version(metadata_root, Some(concrete_id));
-            loader = alias_meta.loader;
-            supported &= alias_meta.supported;
-        }
-    }
-    if loader
-        .as_ref()
-        .is_some_and(|detected| detected.kind != LoaderKind::Vanilla && detected.version.is_none())
-    {
-        supported = false;
-    }
-    let warning = if !found || mc_version.is_none() || loader.is_none() || !supported {
-        Some(format!(
-            "Version or loader metadata for '{configured}' is incomplete or unsupported"
-        ))
-    } else {
-        None
-    };
-    VersionMetadata {
-        minecraft_version: mc_version,
-        loader,
-        warning,
-        supported,
-        metadata_found: found,
-    }
+    Ok((mc.ok_or_else(|| unsupported(selected))?, loader))
 }
 
 pub(super) fn latest_version(root: &Path, release_type: &str) -> Option<String> {
+    let root = root.canonicalize().ok()?;
     for filename in [
         "version_manifest_v2.json",
         "version_manifest.json",
         "versions/manifest.json",
     ] {
         let path = root.join(filename);
+        if path.canonicalize().ok().as_ref() != Some(&path) {
+            continue;
+        }
         let Ok(json) = read_json_bounded(&path, MAX_MANIFEST_BYTES) else {
             continue;
         };
@@ -182,7 +139,13 @@ pub(super) fn latest_version(root: &Path, release_type: &str) -> Option<String> 
             continue;
         }
         let path = entry.path().join(format!("{id}.json"));
-        let Ok(json) = read_json_bounded(&path, MAX_VERSION_BYTES) else {
+        let Ok(canonical) = path.canonicalize() else {
+            continue;
+        };
+        if canonical != path {
+            continue;
+        }
+        let Ok(json) = read_json_bounded(&path, chain::DOCUMENT_BYTES as u64) else {
             continue;
         };
         let version_id = json
@@ -250,7 +213,5 @@ pub(super) fn safe_version_id(id: &str) -> bool {
         && Path::new(id)
             .components()
             .all(|part| matches!(part, Component::Normal(_)))
-        && !id
-            .chars()
-            .any(|character| character == '/' || character == '\\')
+        && !id.contains(['/', '\\', ':'])
 }

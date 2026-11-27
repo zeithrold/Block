@@ -3,8 +3,10 @@
 use crate::catalog::DataPolicy;
 use anyhow::{Context as _, ensure};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+pub(crate) mod chain;
+pub use chain::{ChainError, ChainReason};
 mod classification;
 mod discovery;
 mod filtering;
@@ -15,6 +17,84 @@ pub(crate) use classification::{
 };
 pub use discovery::discover;
 pub(crate) use filtering::is_excluded_entry;
+
+/// A bare ID identifies a selection but cannot authorize registration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LocalVersion {
+    Direct(String),
+    Reviewed(ReviewedVersion),
+    Invalid { selected: String, error: ChainError },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewedVersion {
+    selected: String,
+    root: PathBuf,
+    // Only discovery can supply the review receipt; serialized input is a selection.
+    #[serde(skip_deserializing)]
+    documents: Vec<chain::Identity>,
+}
+
+impl From<&str> for LocalVersion {
+    fn from(id: &str) -> Self {
+        Self::Direct(id.to_owned())
+    }
+}
+
+impl std::ops::Deref for LocalVersion {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            Self::Direct(id) | Self::Invalid { selected: id, .. } => id,
+            Self::Reviewed(review) => &review.selected,
+        }
+    }
+}
+
+impl LocalVersion {
+    fn reviewed(root: &Path, selected: &str, docs: &[chain::Document]) -> Self {
+        Self::Reviewed(ReviewedVersion {
+            selected: selected.into(),
+            root: root.into(),
+            documents: docs.iter().map(|d| d.identity.clone()).collect(),
+        })
+    }
+
+    fn verify(&self, root: &Path, docs: &[chain::Document]) -> Result<(), ChainError> {
+        let changed = |id: &str| ChainError {
+            version: id.into(),
+            reason: ChainReason::Changed,
+        };
+        match self {
+            Self::Invalid { error, .. } => Err(error.clone()),
+            Self::Direct(_) => Err(ChainError {
+                version: self.to_string(),
+                reason: ChainReason::MissingReview,
+            }),
+            Self::Reviewed(review) => {
+                if review.documents.is_empty() {
+                    return Err(ChainError {
+                        version: self.to_string(),
+                        reason: ChainReason::MissingReview,
+                    });
+                }
+                if review.root != root {
+                    return Err(changed(self));
+                }
+                for (doc, expected) in docs.iter().zip(&review.documents) {
+                    if doc.identity != *expected {
+                        return Err(changed(doc.id()));
+                    }
+                }
+                if docs.len() != review.documents.len() {
+                    return Err(changed(self));
+                }
+                Ok(())
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct DiscoveryRoots {
@@ -48,7 +128,7 @@ pub struct GameCandidate {
     /// Profile label when available, otherwise a directory-derived label.
     pub name: String,
     pub resource_directory: PathBuf,
-    pub version_id: Option<String>,
+    pub version_id: Option<LocalVersion>,
     pub data: GameDataEvidence,
     pub configured_version: Option<String>,
     pub minecraft_version: Option<String>,
@@ -60,7 +140,7 @@ pub struct GameCandidate {
     pub metadata_warning: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetectedLoader {
     pub kind: LoaderKind,
     pub version: Option<String>,
@@ -100,6 +180,29 @@ pub struct ImportSelection {
 }
 
 impl GameCandidate {
+    pub(crate) fn verify_review(
+        &self,
+        root: &Path,
+        version: &LocalVersion,
+    ) -> Result<(), ChainError> {
+        let changed = || ChainError {
+            version: version.to_string(),
+            reason: ChainReason::Changed,
+        };
+        for offered in [&self.source_root, &self.resource_directory] {
+            if !offered.canonicalize().is_ok_and(|path| path == root) {
+                return Err(changed());
+            }
+        }
+        let docs = chain::read_chain(root, version)?;
+        version.verify(root, &docs)?;
+        let (mc, loader) = metadata::launch_identity(&docs, version)?;
+        if self.minecraft_version.as_ref() != Some(&mc) || self.loader.as_ref() != Some(&loader) {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
     /// Return the exact offered location without creating directories.
     /// # Errors
     /// Rejects unresolved version IDs, files, unsafe aliases and shared collisions.

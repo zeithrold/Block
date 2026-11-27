@@ -15,7 +15,7 @@ pub(crate) fn is_known_main_class(main_class: &str) -> bool {
 }
 
 pub(crate) fn detect_loader(json: &serde_json::Value, id: &str) -> Option<DetectedLoader> {
-    let (from_id, base) = classify_version(id);
+    let (from_id, _) = classify_version(id);
     if from_id.kind != LoaderKind::Vanilla {
         return Some(from_id);
     }
@@ -27,7 +27,7 @@ pub(crate) fn detect_loader(json: &serde_json::Value, id: &str) -> Option<Detect
             (group == expected_group && artifact == expected_artifact).then(|| version.to_owned())
         })
     };
-    let detected = if let Some(version) = coordinate("net.neoforged", "neoforge") {
+    if let Some(version) = coordinate("net.neoforged", "neoforge") {
         Some(DetectedLoader {
             kind: LoaderKind::NeoForge,
             version: Some(version),
@@ -73,7 +73,10 @@ pub(crate) fn detect_loader(json: &serde_json::Value, id: &str) -> Option<Detect
                 kind: LoaderKind::Forge,
                 version: None,
             })
-        } else if looks_like_minecraft_version(id) || main_class == "net.minecraft.client.main.main"
+        } else if matches!(
+            main_class.as_str(),
+            "net.minecraft.client.main.main" | "net.minecraft.client.minecraft"
+        ) || (json.get("inheritsFrom").is_none() && looks_like_minecraft_version(id))
         {
             Some(DetectedLoader {
                 kind: LoaderKind::Vanilla,
@@ -82,13 +85,7 @@ pub(crate) fn detect_loader(json: &serde_json::Value, id: &str) -> Option<Detect
         } else {
             None
         }
-    };
-    detected.or_else(|| {
-        (base.as_deref().is_some_and(looks_like_minecraft_version)).then_some(DetectedLoader {
-            kind: LoaderKind::Vanilla,
-            version: None,
-        })
-    })
+    }
 }
 
 fn split_maven_coordinate(name: &str) -> Option<(&str, &str, &str)> {

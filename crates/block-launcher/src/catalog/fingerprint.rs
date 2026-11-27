@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeSet,
     fs::{self, File},
     io::Read as _,
     path::{Path, PathBuf},
@@ -8,11 +7,10 @@ use std::{
 use anyhow::{Context as _, ensure};
 use sha1::{Digest as _, Sha1};
 
-use super::{InstallStatus, Instance, Snapshot, TargetSource, validate_version_id};
+use super::{InstallStatus, Instance, Snapshot, TargetSource};
+use crate::game_import::chain::{self, ChainError, ChainReason};
 
 const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_CHAIN_BYTES: usize = 32 * 1024 * 1024;
-const MAX_INHERITANCE_DEPTH: usize = 16;
 
 impl super::Catalog {
     /// Record an observation only while the captured Instance still owns it.
@@ -60,6 +58,14 @@ pub(crate) struct ExistingSourceFailure {
 }
 
 impl ExistingSourceFailure {
+    pub(crate) fn chain(root: &Path, error: ChainError) -> anyhow::Error {
+        let path = if error.reason == ChainReason::InvalidId {
+            root.to_owned()
+        } else {
+            chain::manifest_path(root, &error.version)
+        };
+        Self::mark(&path, error.into())
+    }
     /// Persistent status never includes arbitrary metadata values or source URLs.
     pub(crate) fn safe_message(&self, root: &Path) -> String {
         let resource = if self.path == root {
@@ -91,7 +97,18 @@ impl ExistingSourceFailure {
             Some(std::io::ErrorKind::NotFound) => "is missing",
             Some(_) => "could not be read safely",
             None => {
-                if self.error.downcast_ref::<serde_json::Error>().is_some() {
+                if self
+                    .error
+                    .downcast_ref::<ChainError>()
+                    .is_some_and(|e| e.reason == ChainReason::Missing)
+                {
+                    "is missing"
+                } else if self.error.downcast_ref::<serde_json::Error>().is_some()
+                    || self
+                        .error
+                        .downcast_ref::<ChainError>()
+                        .is_some_and(|e| e.reason == ChainReason::InvalidDocument)
+                {
                     "contains invalid metadata"
                 } else {
                     "changed or is corrupt"
@@ -138,70 +155,18 @@ impl Snapshot {
                 }
             }
             TargetSource::Existing { version_id } => {
-                (|| {
-                    ensure!(
-                        instance.resource_directory.canonicalize()? == instance.resource_directory,
-                        "resource directory changed before reading metadata"
-                    );
-                    let mut current = version_id.clone();
-                    let mut visited = BTreeSet::new();
-                    let mut total = 0;
-                    loop {
-                        validate_version_id(&current)?;
-                        ensure!(
-                            visited.len() < MAX_INHERITANCE_DEPTH
-                                && visited.insert(current.clone()),
-                            "version inheritance is cyclic or too deep"
-                        );
-                        let path = instance
-                            .resource_directory
-                            .join("versions")
-                            .join(&current)
-                            .join(format!("{current}.json"));
-                        ensure!(
-                            path.canonicalize().with_context(|| format!(
-                                "Missing or unsafe existing version metadata: {}",
-                                path.display()
-                            ))? == path,
-                            "version metadata path contains an alias"
-                        );
-                        let bytes = read_manifest(&path).with_context(|| {
-                            format!("Cannot read existing version metadata: {}", path.display())
-                        })?;
-                        total += bytes.len();
-                        ensure!(total <= MAX_CHAIN_BYTES, "version inheritance is too large");
-                        digest.update(serde_json::to_vec(&current)?);
-                        digest.update(Sha1::digest(&bytes));
-                        let value: serde_json::Value = serde_json::from_slice(&bytes)
-                            .with_context(|| {
-                                format!("invalid selected version metadata: {}", path.display())
-                            })?;
-                        ensure!(value.is_object(), "version metadata must be an object");
-                        if let Some(id) = value.get("id") {
-                            ensure!(id.as_str() == Some(current.as_str()), "version ID mismatch");
-                        }
-                        match value.get("inheritsFrom") {
-                            None => break,
-                            Some(parent) => {
-                                current = parent
-                                    .as_str()
-                                    .context("version parent must be a concrete ID")?
-                                    .to_owned();
-                            }
-                        }
-                    }
-                    Ok(())
-                })()
-                .map_err(|error| {
-                    ExistingSourceFailure::mark(&instance.resource_directory, error)
-                })?;
+                for doc in chain::read_chain(&instance.resource_directory, version_id).map_err(
+                    |error| ExistingSourceFailure::chain(&instance.resource_directory, error),
+                )? {
+                    doc.fingerprint(&mut digest)?;
+                }
             }
         }
         Ok(format!("{:x}", digest.finalize()))
     }
 }
 
-pub(super) fn read_manifest(path: &Path) -> anyhow::Result<Vec<u8>> {
+fn read_manifest(path: &Path) -> anyhow::Result<Vec<u8>> {
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
         metadata.is_file() && !metadata.file_type().is_symlink(),

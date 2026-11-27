@@ -3036,6 +3036,26 @@ mod tests {
         }
     }
 
+    fn reviewed_import_candidate(
+        name: &str,
+        path: &std::path::Path,
+    ) -> anyhow::Result<block_launcher::game_import::GameCandidate> {
+        use block_launcher::game_import::{DiscoveryRoots, LocalVersion, discover};
+        let mut report = discover(&DiscoveryRoots {
+            adjacent_minecraft: Some(path.to_owned()),
+            official_launcher: None,
+        });
+        let [candidate] = report.candidates.as_mut_slice() else {
+            anyhow::bail!("Expected one discovered registration fixture: {report:?}");
+        };
+        anyhow::ensure!(
+            candidate.importable && matches!(candidate.version_id, Some(LocalVersion::Reviewed(_))),
+            "Fixture discovery did not produce a reviewed candidate: {candidate:?}"
+        );
+        candidate.name = name.into();
+        report.candidates.pop().context("Missing discovered candidate")
+    }
+
     fn import_selection(
         candidate: block_launcher::game_import::GameCandidate,
     ) -> block_launcher::game_import::ImportSelection {
@@ -3081,13 +3101,15 @@ mod tests {
         seed_import_source(&three, "1.21.1", "three")?;
         let before_one = import_source_tree(&one)?;
         let before_three = import_source_tree(&three)?;
-        let first = import_candidate("one", "Imported One", "1.20.1", &one);
+        let first = reviewed_import_candidate("Imported One", &one)?;
+        let first_id = first.id.clone();
         let mut failed = first.clone();
         failed.id = "failed".into();
         failed.importable = false;
         failed.unsupported_reason = Some("synthetic unsupported fixture".into());
         let stale = import_candidate("stale", "Stale", "1.20.1", &root.path().join("removed"));
-        let third = import_candidate("three", "Imported Three", "1.21.1", &three);
+        let third = reviewed_import_candidate("Imported Three", &three)?;
+        let third_id = third.id.clone();
         let (engine, runtime, mut receiver) = fixture_engine(&data_root)?;
         let request = uuid::Uuid::new_v4();
         engine.import_games(
@@ -3133,8 +3155,8 @@ mod tests {
         assert_eq!(state.instances.len(), 2);
         for (candidate, id) in successes {
             let (source, name, version) = match candidate.as_str() {
-                "one" => (&one, "Imported One", "1.20.1"),
-                "three" => (&three, "Imported Three", "1.21.1"),
+                id if id == first_id => (&one, "Imported One", "1.20.1"),
+                id if id == third_id => (&three, "Imported Three", "1.21.1"),
                 _ => anyhow::bail!("unexpected candidate"),
             };
             let (instance, target) = state.selection(&id)?;
@@ -3259,7 +3281,7 @@ mod tests {
         let source = temp.path().join("source");
         seed_import_source(&source, "1.20.1", "original")?;
         let root = temp.path().join("block");
-        let candidate = import_candidate("game", "Game", "1.20.1", &source);
+        let candidate = reviewed_import_candidate("Game", &source)?;
         let game_directory = candidate.data_directory(super::DataPolicy::Isolated)?;
         let saved = super::register_selection(
             &root,

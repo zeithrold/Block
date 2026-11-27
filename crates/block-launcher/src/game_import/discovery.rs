@@ -1,4 +1,4 @@
-use super::metadata::{latest_version, read_json_bounded, resolve_version, safe_version_id};
+use super::metadata::{latest_version, resolve_version, safe_version_id};
 use super::profiles::discover_profiles;
 use super::{
     DiscoveryReport, DiscoveryRoots, GameCandidate, GameDataEvidence, ImportSourceReport,
@@ -6,7 +6,6 @@ use super::{
 };
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeSet, fs, io};
-const MAX_VERSION_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_PROFILES: usize = 256;
 
 /// Inspect only the supplied roots. This performs no writes and uses bounded
@@ -42,7 +41,7 @@ pub fn discover(roots: &DiscoveryRoots) -> DiscoveryReport {
             versions_by_directory
                 .entry(directory.clone())
                 .or_default()
-                .insert(version.clone());
+                .insert(version.to_string());
         }
     }
     for candidate in &mut report.candidates {
@@ -106,7 +105,16 @@ fn warnings_to_option(warnings: Vec<String>) -> Option<String> {
 }
 
 fn discover_local_versions(root: &Path) -> (Vec<GameCandidate>, Option<String>) {
-    let versions = root.join("versions");
+    let Ok(root_path) = root.canonicalize() else {
+        return (Vec::new(), Some("Missing Minecraft directory".into()));
+    };
+    let versions = root_path.join("versions");
+    if versions.canonicalize().is_ok_and(|p| p != versions) {
+        return (
+            Vec::new(),
+            Some("Local versions directory contains an alias".into()),
+        );
+    }
     let entries = match fs::read_dir(&versions) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -142,7 +150,7 @@ fn discover_local_versions(root: &Path) -> (Vec<GameCandidate>, Option<String>) 
             continue;
         }
         let manifest = directory.join(format!("{id}.json"));
-        if read_json_bounded(&manifest, MAX_VERSION_BYTES).is_err() {
+        if manifest.symlink_metadata().is_err() {
             continue;
         }
         candidates.push(make_candidate(
@@ -161,24 +169,18 @@ pub(super) fn make_candidate(
     name: &str,
     configured_version: Option<String>,
 ) -> GameCandidate {
-    let metadata = resolve_version(source_root, configured_version.as_deref());
-    let version_id = match configured_version.as_deref() {
-        Some("latest-release") => latest_version(source_root, "release"),
-        Some("latest-snapshot") => latest_version(source_root, "snapshot"),
-        Some(id) if safe_version_id(id) => Some(id.to_owned()),
-        _ => None,
-    }
-    .filter(|_| metadata.metadata_found);
     let resource_directory = source_root
         .canonicalize()
         .unwrap_or_else(|_| source_root.to_owned());
-    let importable = metadata.metadata_found
-        && metadata.supported
-        && metadata.minecraft_version.is_some()
-        && metadata.loader.is_some()
-        && version_id.is_some();
-    let unsupported_reason = (!importable)
-        .then(|| "Game loader or local launch metadata is missing, unknown or unsupported".into());
+    let latest_release = latest_version(&resource_directory, "release");
+    let latest_snapshot = latest_version(&resource_directory, "snapshot");
+    let selected = match configured_version.as_deref() {
+        Some("latest-release") => latest_release.as_deref(),
+        Some("latest-snapshot") => latest_snapshot.as_deref(),
+        concrete => concrete,
+    };
+    let metadata = resolve_version(&resource_directory, selected);
+    let importable = metadata.warning.is_none();
     GameCandidate {
         id: format!(
             "{source:?}:{}:{}:{name}",
@@ -189,15 +191,15 @@ pub(super) fn make_candidate(
         source_root: source_root.to_owned(),
         resource_directory,
         name: name.to_owned(),
-        version_id,
+        version_id: metadata.version,
         data: GameDataEvidence::Unknown,
         configured_version,
         minecraft_version: metadata.minecraft_version,
         loader: metadata.loader,
-        latest_release: latest_version(source_root, "release"),
-        latest_snapshot: latest_version(source_root, "snapshot"),
+        latest_release,
+        latest_snapshot,
         importable,
-        unsupported_reason,
+        unsupported_reason: metadata.warning.clone(),
         metadata_warning: metadata.warning,
     }
 }

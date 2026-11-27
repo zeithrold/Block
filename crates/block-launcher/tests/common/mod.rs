@@ -65,33 +65,23 @@ pub(crate) fn candidate(
     version: &str,
     data: block_launcher::game_import::GameDataEvidence,
 ) -> anyhow::Result<block_launcher::game_import::GameCandidate> {
-    use block_launcher::game_import::{DetectedLoader, GameCandidate, LoaderKind, SourceKind};
+    use block_launcher::game_import::{DiscoveryRoots, discover};
     let directory = resource_directory.join("versions").join(version);
     fs::create_dir_all(&directory)?;
     fs::write(
         directory.join(format!("{version}.json")),
         serde_json::to_vec(&serde_json::json!({"id": version}))?,
     )?;
-    Ok(GameCandidate {
-        id: version.into(),
-        source: SourceKind::OfficialLauncher,
-        source_root: resource_directory.into(),
-        resource_directory: resource_directory.into(),
-        name: version.into(),
-        version_id: Some(version.into()),
-        data,
-        configured_version: Some(version.into()),
-        minecraft_version: Some(version.into()),
-        loader: Some(DetectedLoader {
-            kind: LoaderKind::Vanilla,
-            version: None,
-        }),
-        latest_release: None,
-        latest_snapshot: None,
-        importable: true,
-        unsupported_reason: None,
-        metadata_warning: None,
+    let mut candidate = discover(&DiscoveryRoots {
+        adjacent_minecraft: Some(resource_directory.into()),
+        official_launcher: None,
     })
+    .candidates
+    .into_iter()
+    .find(|c| c.version_id.as_deref() == Some(version))
+    .context("fixture version not discovered")?;
+    candidate.data = data;
+    Ok(candidate)
 }
 
 /// Build a TOML table from literal key/value pairs.

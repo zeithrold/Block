@@ -1,5 +1,13 @@
 mod common;
 
+#[path = "common/review_identity.rs"]
+mod review_identity;
+
+#[path = "common/chain_boundaries.rs"]
+mod chain_boundaries;
+#[path = "common/inheritance_registration.rs"]
+mod inheritance_registration;
+
 use std::{collections::BTreeMap, fs, path::Path};
 
 use block_launcher::{
@@ -143,7 +151,7 @@ fn registration_rejects_mismatched_policy_invalid_versions_and_failed_commits_wi
     assert!(catalog.register_existing(&candidate, mismatch).is_err());
     for version in [None, Some("../outside"), Some("latest-release")] {
         let mut invalid = candidate.clone();
-        invalid.version_id = version.map(str::to_owned);
+        invalid.version_id = version.map(Into::into);
         assert!(catalog.register_existing(&invalid, valid.clone()).is_err());
     }
     let mut unsupported = candidate.clone();

@@ -353,20 +353,28 @@ fn direct_registration_keeps_the_new_game_library_default(cx: &mut gpui::TestApp
         )?;
         let old = crate::setup_storage::save_game_parent(&data, &root.path().join("new-games"))?;
         let (engine, messages) = Engine::with_root(data.clone())?;
-        let mut detected = candidate("local", SourceKind::AdjacentMinecraft, true);
-        detected.resource_directory = source.canonicalize()?;
-        detected.version_id = Some("1.20.6".into());
-        detected.configured_version = Some("1.20.6".into());
+        let report = block_launcher::game_import::discover(
+            &block_launcher::game_import::DiscoveryRoots {
+                adjacent_minecraft: Some(source.clone()),
+                official_launcher: None,
+            },
+        );
+        let [detected] = report.candidates.as_slice() else {
+            anyhow::bail!("Expected one discovered game: {report:?}");
+        };
+        assert!(detected.importable, "{detected:?}");
+        assert!(matches!(
+            detected.version_id,
+            Some(block_launcher::game_import::LocalVersion::Reviewed(_))
+        ));
+        let discovered_id = detected.id.clone();
         let (view, cx) = crate::test_support::window(cx, |window, cx| {
             let mut view = crate::tests::test_view(window, cx);
             view.engine = Some(engine);
             view.messages = Some(messages);
             view.shell.first_run.enabled = true;
             view.router.navigate(Tab::Onboarding);
-            view.shell.import_games.apply_discovery(DiscoveryReport {
-                sources: Vec::new(),
-                candidates: vec![detected],
-            });
+            view.shell.import_games.apply_discovery(report);
             view
         });
         view.update_in(cx, |view, window, cx| {
@@ -380,7 +388,7 @@ fn direct_registration_keeps_the_new_game_library_default(cx: &mut gpui::TestApp
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(view.read_with(cx, |view, _| matches!(
-            view.shell.import_games.outcomes.get("local"),
+            view.shell.import_games.outcomes.get(&discovered_id),
             Some(crate::import_games::Outcome::Saved)
         )));
         let saved = block_launcher::catalog::Catalog::open(&data)?.snapshot()?;

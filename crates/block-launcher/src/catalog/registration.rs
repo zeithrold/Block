@@ -3,7 +3,7 @@ use super::{
     Catalog, InstallStatus, Instance, InstanceConfiguration, InstanceOwnership, LaunchTarget,
     LoaderKind, TargetSource, normalize_directory, validate_version_id,
 };
-use crate::game_import::{GameCandidate, LoaderKind as DetectedLoaderKind};
+use crate::game_import::{GameCandidate, LoaderKind as DetectedLoaderKind, LocalVersion};
 use anyhow::{Context as _, ensure};
 
 impl Catalog {
@@ -15,6 +15,9 @@ impl Catalog {
         candidate: &GameCandidate,
         mut configuration: InstanceConfiguration,
     ) -> anyhow::Result<Instance> {
+        if let Some(LocalVersion::Invalid { error, .. }) = &candidate.version_id {
+            return Err(error.clone().into());
+        }
         ensure!(
             candidate.importable,
             "candidate is not importable: {}",
@@ -23,12 +26,16 @@ impl Catalog {
                 .as_deref()
                 .unwrap_or("unresolved installation")
         );
-        let version_id = candidate
+        let version = candidate
             .version_id
-            .as_deref()
+            .as_ref()
             .context("candidate has no concrete version ID")?;
+        let version_id: &str = version;
         validate_version_id(version_id)?;
-        let resource_directory = candidate.resource_directory.canonicalize()?;
+        let resource_directory = candidate
+            .resource_directory
+            .canonicalize()
+            .context("Source root is unavailable; rescan required")?;
         ensure!(
             resource_directory.is_dir(),
             "resource directory is not a directory"
@@ -39,23 +46,6 @@ impl Catalog {
             configuration.game_directory == offered,
             "data policy and game directory do not match the offered candidate choice"
         );
-        let manifest = resource_directory
-            .join("versions")
-            .join(version_id)
-            .join(format!("{version_id}.json"));
-        ensure!(
-            manifest.canonicalize()? == manifest,
-            "version metadata path contains an alias"
-        );
-        let value: serde_json::Value =
-            serde_json::from_slice(&super::fingerprint::read_manifest(&manifest)?)?;
-        ensure!(value.is_object(), "version metadata must be an object");
-        if let Some(id) = value.get("id") {
-            ensure!(id.as_str() == Some(version_id), "version ID mismatch");
-        }
-        if let Some(parent) = value.get("inheritsFrom") {
-            validate_version_id(parent.as_str().context("invalid inherited version ID")?)?;
-        }
         let detected = candidate
             .loader
             .as_ref()
@@ -115,6 +105,12 @@ impl Catalog {
                     && normalize_directory(&instance.game_directory)? == instance.game_directory,
                 "candidate directory changed before registration"
             );
+            candidate
+                .verify_review(&instance.resource_directory, version)
+                .map_err(|e| {
+                    let message = format!("Rescan required for {version_id}: {e}");
+                    anyhow::Error::new(e).context(message)
+                })?;
             state.instances.push(instance.clone());
             Ok(instance)
         })
