@@ -110,9 +110,11 @@ impl Library {
         crate::modpack::PackInspection,
         crate::modpack::PackSelection,
     )> {
-        let mut inspection = crate::modpack::inspect(source)?;
         let Some(instance_id) = instance_id else {
-            return Ok((inspection, crate::modpack::PackSelection::default()));
+            return Ok((
+                crate::modpack::inspect(source)?,
+                crate::modpack::PackSelection::default(),
+            ));
         };
         let state = self.catalog.snapshot()?;
         let instance = state
@@ -120,18 +122,12 @@ impl Library {
             .iter()
             .find(|item| item.id == instance_id)
             .context("installation no longer exists")?;
-        ensure!(instance.pack.is_some(), "instance has no pack");
-        let descriptor = crate::modpack::descriptor::load(&instance.resource_directory)?;
         ensure!(
-            descriptor.matches_inspection(&inspection),
-            "the selected archive does not match this pack; select the original pack"
+            instance.ownership == InstanceOwnership::Managed && instance.pack.is_some(),
+            "instance has no managed pack"
         );
-        if inspection.format == crate::modpack::PackFormat::Plain {
-            inspection.select_target(
-                descriptor.minecraft_version.clone(),
-                descriptor.loader.clone(),
-            )?;
-        }
+        let descriptor = crate::modpack::descriptor::load(&instance.resource_directory)?;
+        let inspection = descriptor.reinspect(source)?;
         let selection = crate::modpack::PackSelection {
             optional_files: descriptor
                 .files
@@ -249,6 +245,10 @@ impl Library {
             .iter()
             .find(|item| item.id == instance_id)
             .context("installation no longer exists")?;
+        ensure!(
+            instance.ownership == InstanceOwnership::Managed,
+            "instance has no managed pack"
+        );
         let attachment = instance.pack.as_ref().context("instance has no pack")?;
         let mut target = instance
             .targets
@@ -275,7 +275,7 @@ impl Library {
                     ),
                 "pack target does not match its declared loader"
             );
-            let inspection = crate::modpack::inspect(source)?;
+            let inspection = descriptor.reinspect(source)?;
             crate::modpack::prepare::prepare(
                 &self.store,
                 instance,

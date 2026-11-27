@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeMap,
     fs::{self, File},
     io::{Read as _, Seek as _, SeekFrom, Write as _},
     path::Path,
@@ -10,9 +9,14 @@ use tokio_util::sync::CancellationToken;
 use zip::ZipArchive;
 
 use super::{
-    ContentEntry, PackContent, PackFormat, PackInspection, TargetEvidence, curseforge, mrpack,
-    plain, prism,
+    PackContent, PackFormat, PackInspection, TargetEvidence, curseforge, mrpack, plain, prism,
+    review::ImportReview,
 };
+
+mod overlay_review;
+mod paths;
+use crate::game_import::{ComponentKey, Exclusion};
+pub(super) use paths::{PortablePaths, validate_pack_path};
 
 const MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
@@ -58,94 +62,13 @@ pub(super) struct Entry {
     pub(super) size: u64,
 }
 
-#[derive(Clone, Debug)]
-struct PathKind {
-    path: String,
-    directory: bool,
-    explicit: bool,
-}
-
-/// Portable paths cannot alias a parent, a platform root, or another spelling.
-pub(super) fn validate_pack_path(path: &str) -> anyhow::Result<()> {
-    ensure!(!path.is_empty(), "empty pack path");
-    ensure!(
-        !path.contains(['\\', ':', '\0']) && !path.starts_with('/'),
-        "pack path is not a relative portable path"
-    );
-    for part in path.split('/') {
-        ensure!(
-            !part.is_empty()
-                && part != "."
-                && part != ".."
-                && !part.ends_with(['.', ' '])
-                && !part.contains(['<', '>', '"', '|', '?', '*'])
-                && !part.chars().any(char::is_control),
-            "pack path contains an unsafe component"
-        );
-        let stem = part
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_uppercase();
-        ensure!(
-            !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-                && !(stem.len() == 4
-                    && (stem.starts_with("COM") || stem.starts_with("LPT"))
-                    && matches!(stem.as_bytes()[3], b'1'..=b'9')),
-            "pack path uses a reserved filename"
-        );
-    }
-    Ok(())
-}
-
-fn record_path(
-    paths: &mut BTreeMap<String, PathKind>,
-    path: &str,
-    directory: bool,
-    allow_overlay: bool,
-) -> anyhow::Result<()> {
-    validate_pack_path(path)?;
-    let parts: Vec<_> = path.split('/').collect();
-    let mut prefix = String::new();
-    for (index, part) in parts.iter().enumerate() {
-        if !prefix.is_empty() {
-            prefix.push('/');
-        }
-        prefix.push_str(part);
-        let leaf = index + 1 == parts.len();
-        let want_directory = !leaf || directory;
-        let key = prefix.to_lowercase();
-        if let Some(old) = paths.get_mut(&key) {
-            ensure!(old.path == prefix, "pack paths conflict by case");
-            ensure!(
-                old.directory == want_directory,
-                "pack has conflicting file and directory paths"
-            );
-            if leaf {
-                ensure!(!old.explicit || allow_overlay, "pack has a duplicate path");
-                old.explicit = true;
-            }
-        } else {
-            paths.insert(
-                key,
-                PathKind {
-                    path: prefix.clone(),
-                    directory: want_directory,
-                    explicit: leaf,
-                },
-            );
-        }
-    }
-    Ok(())
-}
-
 fn entries(archive: &mut ZipArchive<File>) -> anyhow::Result<Vec<Entry>> {
     ensure!(
         archive.len() <= MAX_ARCHIVE_ENTRIES,
         "pack has too many entries"
     );
     let mut result = Vec::with_capacity(archive.len());
-    let mut paths = BTreeMap::new();
+    let mut paths = PortablePaths::default();
     for index in 0..archive.len() {
         let file = archive.by_index(index)?;
         let name = std::str::from_utf8(file.name_raw()).context("pack filename is not UTF-8")?;
@@ -155,7 +78,7 @@ fn entries(archive: &mut ZipArchive<File>) -> anyhow::Result<Vec<Entry>> {
         } else {
             name
         };
-        record_path(&mut paths, path, directory, false)?;
+        paths.entry(path, directory)?;
         if let Some(mode) = file.unix_mode() {
             let kind = mode & 0o170_000;
             ensure!(
@@ -212,16 +135,13 @@ fn prism_game_root(entries: &[Entry], prefix: &str) -> anyhow::Result<String> {
         let relative = entry.path.strip_prefix(prefix).unwrap_or_default();
         let component = relative.split('/').next().unwrap_or_default();
         ensure!(
-            !matches!(
-                component.to_ascii_lowercase().as_str(),
-                "patches" | "jarmods"
-            ),
+            !matches!(ComponentKey::new(component).as_str(), "patches" | "jarmods"),
             "Prism custom patches and jar mods are not supported"
         );
-        if let Some(relative) = selected_path(entry, &roots[0]) {
+        if let Some(relative) = relative_path(&entry.path, &roots[0]) {
             let component = relative.split('/').next().unwrap_or_default();
             ensure!(
-                !component.eq_ignore_ascii_case("jarmods"),
+                ComponentKey::new(component).as_str() != "jarmods",
                 "Prism custom patches and jar mods are not supported"
             );
         }
@@ -229,11 +149,26 @@ fn prism_game_root(entries: &[Entry], prefix: &str) -> anyhow::Result<String> {
     Ok(roots[0].clone())
 }
 
+pub(super) struct Offer<'a> {
+    pub(super) name: &'a str,
+    pub(super) mrpack_extension: bool,
+    pub(super) legacy_root: Option<&'a str>,
+}
+
+impl<'a> Offer<'a> {
+    pub(super) fn fresh(path: &'a Path, legacy_root: Option<&'a str>) -> Self {
+        Self {
+            name: archive_name(path),
+            mrpack_extension: is_mrpack(path),
+            legacy_root,
+        }
+    }
+}
+
 fn parse(
     archive: &mut ZipArchive<File>,
     entries: &[Entry],
-    source_name: &str,
-    mrpack_extension: bool,
+    offer: Offer<'_>,
 ) -> anyhow::Result<PackInspection> {
     let mut candidates = Vec::new();
     for entry in entries {
@@ -249,8 +184,9 @@ fn parse(
         } else {
             format!("{prefix}/")
         };
-        let normalized = name.to_ascii_lowercase();
-        match normalized.as_str() {
+        let key = ComponentKey::new(name);
+        let normalized = key.as_str();
+        match normalized {
             "mcbbs.packmeta" | "modpack.json" | "ftb.json" => {
                 anyhow::bail!("this launcher-specific pack format is not supported");
             }
@@ -277,7 +213,7 @@ fn parse(
         }
     }
     ensure!(candidates.len() <= 1, "pack format is ambiguous");
-    if mrpack_extension {
+    if offer.mrpack_extension {
         ensure!(
             candidates
                 .first()
@@ -301,10 +237,10 @@ fn parse(
         inspection.archive_prefix.clone_from(prefix);
         inspection
     } else {
-        plain::parse(archive, entries, source_name)?
+        plain::parse(archive, entries, &offer)?
     };
     validate_content_paths(entries, &inspection)?;
-    inspection.content_entries = content_entries(entries, &inspection);
+    inspection.content_entries = overlay_review::content_entries(archive, entries, &inspection)?;
     Ok(inspection)
 }
 
@@ -318,78 +254,81 @@ fn archive_name(path: &Path) -> &str {
 fn is_mrpack(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("mrpack"))
+        .is_some_and(|extension| ComponentKey::new(extension).as_str() == "mrpack")
 }
 
-fn selected_path<'a>(entry: &'a Entry, root: &str) -> Option<&'a str> {
+pub(super) fn relative_path<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     if root.is_empty() {
-        Some(&entry.path)
+        Some(path)
     } else {
-        entry.path.strip_prefix(root)?.strip_prefix('/')
+        path.strip_prefix(root)?.strip_prefix('/')
     }
 }
 
-fn layer_roots(inspection: &PackInspection) -> Vec<String> {
-    match &inspection.content {
-        PackContent::Modrinth => vec![
-            format!("{}overrides", inspection.archive_prefix),
-            format!("{}client-overrides", inspection.archive_prefix),
-        ],
-        PackContent::CurseForge { overrides } => {
-            vec![format!("{}{overrides}", inspection.archive_prefix)]
-        }
-        PackContent::Prism { root } | PackContent::Plain { root } => vec![root.clone()],
-    }
+pub(super) struct Projected<'a> {
+    pub(super) entry: &'a Entry,
+    pub(super) destination: &'a str,
 }
 
-fn content_entries(entries: &[Entry], inspection: &PackInspection) -> Vec<ContentEntry> {
-    let mut result = Vec::new();
-    for root in layer_roots(inspection) {
-        for entry in entries {
-            let Some(path) = selected_path(entry, &root) else {
-                continue;
-            };
-            let version_metadata = inspection.format == PackFormat::Plain
-                && path.starts_with("versions/")
-                && path.ends_with(".json");
-            if version_metadata || !excluded_for(inspection, path, entry.directory) {
-                result.push(ContentEntry {
-                    path: entry.path.clone(),
-                    size: entry.size,
-                    directory: entry.directory,
-                });
-            }
-        }
-    }
-    result.sort();
-    result
+pub(super) fn projection<'a>(
+    entries: &'a [Entry],
+    content: &PackContent,
+    prefix: &str,
+) -> impl Iterator<Item = Projected<'a>> + use<'a> {
+    let (base, client) = match content {
+        PackContent::Modrinth => (
+            format!("{prefix}overrides"),
+            Some(format!("{prefix}client-overrides")),
+        ),
+        PackContent::CurseForge { overrides } => (format!("{prefix}{overrides}"), None),
+        PackContent::Prism { root } | PackContent::Plain { root } => (root.clone(), None),
+    };
+    let plain = matches!(content, PackContent::Plain { .. });
+    std::iter::once(base).chain(client).flat_map(move |root| {
+        entries
+            .iter()
+            .filter_map(move |entry| project_entry(entry, &root, plain))
+    })
+}
+
+pub(super) fn project_plain<'a>(entry: &'a Entry, root: &str) -> Option<Projected<'a>> {
+    project_entry(entry, root, true)
+}
+
+fn project_entry<'a>(entry: &'a Entry, root: &str, plain: bool) -> Option<Projected<'a>> {
+    let destination = relative_path(&entry.path, root)?;
+    (!excluded_for(destination, entry.directory, plain)).then_some(Projected { entry, destination })
 }
 
 fn excluded(path: &str, directory: bool) -> bool {
-    let components = path.split('/').collect::<Vec<_>>();
-    for (index, component) in components.iter().enumerate() {
-        let last = index + 1 == components.len();
-        if crate::game_import::is_excluded_entry(component, !last || directory, index == 0) {
+    let mut components = path.split('/').enumerate().peekable();
+    while let Some((index, component)) = components.next() {
+        let key = ComponentKey::new(component);
+        let root = index == 0;
+        if (root && matches!(key.as_str(), "logs" | "crash-reports"))
+            || (Exclusion::Archive {
+                directory: components.peek().is_some() || directory,
+                root,
+            })
+            .excludes(&key)
+        {
             return true;
         }
     }
     false
 }
 
-fn excluded_for(inspection: &PackInspection, path: &str, directory: bool) -> bool {
-    let first = path
-        .split('/')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if matches!(first.as_str(), "logs" | "crash-reports") || excluded(path, directory) {
+fn excluded_for(path: &str, directory: bool, plain: bool) -> bool {
+    if excluded(path, directory) {
         return true;
     }
-    if inspection.format != PackFormat::Plain {
+    if !plain {
         return false;
     }
+    let first = ComponentKey::new(path.split('/').next().unwrap_or_default());
+    let first = first.as_str();
     if matches!(
-        first.as_str(),
+        first,
         "versions" | "libraries" | "assets" | "runtime" | "runtimes" | "jre" | "java"
     ) || first.starts_with("launcher_")
         || first.starts_with(".block-")
@@ -404,32 +343,12 @@ fn excluded_for(inspection: &PackInspection, path: &str, directory: bool) -> boo
 }
 
 fn validate_content_paths(entries: &[Entry], inspection: &PackInspection) -> anyhow::Result<()> {
-    let mut paths = BTreeMap::new();
+    let mut paths = PortablePaths::default();
     for file in &inspection.files {
-        ensure!(
-            !excluded(&file.path, false),
-            "pack declares a file reserved for launcher or credential data"
-        );
-        record_path(&mut paths, &file.path, false, false)?;
+        paths.declaration(&file.path)?;
     }
-    for root in layer_roots(inspection) {
-        for entry in entries {
-            let Some(path) = selected_path(entry, &root) else {
-                continue;
-            };
-            if excluded_for(inspection, path, entry.directory) {
-                continue;
-            }
-            ensure!(
-                !path
-                    .split('/')
-                    .next()
-                    .unwrap_or_default()
-                    .starts_with(".block-"),
-                "pack content uses a reserved launcher path"
-            );
-            record_path(&mut paths, path, entry.directory, true)?;
-        }
+    for record in projection(entries, &inspection.content, &inspection.archive_prefix) {
+        paths.overlay(record.destination, record.entry.directory)?;
     }
     Ok(())
 }
@@ -439,9 +358,33 @@ fn validate_content_paths(entries: &[Entry], inspection: &PackInspection) -> any
 /// # Errors
 /// Rejects unsupported, ambiguous, malformed or unsafe packs.
 pub fn inspect(path: &Path) -> anyhow::Result<PackInspection> {
-    let mut archive = open_archive(path)?;
+    inspect_source(path, Offer::fresh(path, None))
+}
+
+/// Inspect a local archive and return a URL-free snapshot of its source facts.
+///
+/// # Errors
+/// Rejects unsupported, ambiguous, malformed or unsafe packs.
+pub fn inspect_with_review(path: &Path) -> anyhow::Result<(PackInspection, ImportReview)> {
+    let source = path.canonicalize()?;
+    let mut archive = open_archive(&source)?;
     let entries = entries(&mut archive)?;
-    parse(&mut archive, &entries, archive_name(path), is_mrpack(path))
+    let inspected = parse(&mut archive, &entries, Offer::fresh(path, None))?;
+    let review = overlay_review::review(source, &inspected, &entries);
+    Ok((inspected, review))
+}
+
+pub(super) fn inspect_existing(
+    path: &Path,
+    legacy_root: Option<&str>,
+) -> anyhow::Result<PackInspection> {
+    inspect_source(path, Offer::fresh(path, legacy_root))
+}
+
+fn inspect_source(source: &Path, offer: Offer<'_>) -> anyhow::Result<PackInspection> {
+    let mut archive = open_archive(source)?;
+    let entries = entries(&mut archive)?;
+    parse(&mut archive, &entries, offer)
 }
 
 /// Copy only the approved local content into a new empty private directory.
@@ -461,7 +404,17 @@ pub fn extract_overrides(
     ensure!(!cancel.is_cancelled(), "pack import cancelled");
     let mut archive = open_archive(path)?;
     let entries = entries(&mut archive)?;
-    let mut current = parse(&mut archive, &entries, archive_name(path), is_mrpack(path))?;
+    // This path locates the bytes, not a new offer. Plain has no embedded name;
+    // standard names and format markers must still be parsed from the archive.
+    let mut current = parse(
+        &mut archive,
+        &entries,
+        Offer {
+            name: inspected.source_name()?,
+            mrpack_extension: inspected.format == PackFormat::Modrinth,
+            legacy_root: None,
+        },
+    )?;
     if current.format == PackFormat::Plain
         && inspected.target_evidence == TargetEvidence::UserSelected
     {
@@ -473,34 +426,30 @@ pub fn extract_overrides(
     }
     ensure!(
         &current == inspected,
-        "pack metadata changed; inspect it again"
+        "pack metadata changed; inspect it again (manifest or overlay content differs)"
     );
     fs::create_dir(destination)?;
-    for root in layer_roots(&current) {
-        for entry in &entries {
-            let Some(path) = selected_path(entry, &root) else {
-                continue;
-            };
-            if excluded_for(&current, path, entry.directory) {
-                continue;
-            }
-            ensure!(!cancel.is_cancelled(), "pack import cancelled");
-            let target = destination.join(path);
-            if entry.directory {
-                fs::create_dir_all(target)?;
-            } else {
-                fs::create_dir_all(target.parent().context("pack file has no parent")?)?;
-                let mut input = archive.by_index(entry.index)?;
-                let mut output = File::create(target)?;
-                let mut buffer = [0_u8; 64 * 1024];
-                loop {
-                    ensure!(!cancel.is_cancelled(), "pack import cancelled");
-                    let count = input.read(&mut buffer)?;
-                    if count == 0 {
-                        break;
-                    }
-                    output.write_all(&buffer[..count])?;
+    for Projected {
+        entry,
+        destination: path,
+    } in projection(&entries, &current.content, &current.archive_prefix)
+    {
+        ensure!(!cancel.is_cancelled(), "pack import cancelled");
+        let target = destination.join(path);
+        if entry.directory {
+            fs::create_dir_all(target)?;
+        } else {
+            fs::create_dir_all(target.parent().context("pack file has no parent")?)?;
+            let mut input = archive.by_index(entry.index)?;
+            let mut output = File::create(target)?;
+            let mut buffer = [0_u8; 64 * 1024];
+            loop {
+                ensure!(!cancel.is_cancelled(), "pack import cancelled");
+                let count = input.read(&mut buffer)?;
+                if count == 0 {
+                    break;
                 }
+                output.write_all(&buffer[..count])?;
             }
         }
     }

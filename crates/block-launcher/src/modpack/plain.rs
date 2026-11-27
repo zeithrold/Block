@@ -6,7 +6,10 @@
 //! `inheritsFrom` and its library or entry-point metadata, never through the
 //! ZIP name, a mod file name or a directory name. Nothing is extracted or run.
 
-use std::{collections::BTreeSet, fs::File};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+};
 
 use anyhow::{bail, ensure};
 use serde_json::Value;
@@ -16,7 +19,7 @@ use super::{
     LoaderKind, PackContent, PackFormat, PackInspection, TargetEvidence,
     archive::{self, Entry},
 };
-use crate::game_import;
+use crate::game_import::{self, ComponentKey, GameCategory};
 
 /// Game directories launchers create for the Minecraft installation itself.
 const NAMED_ROOTS: &[&str] = &[".minecraft", "minecraft"];
@@ -24,16 +27,7 @@ const NAMED_ROOTS: &[&str] = &[".minecraft", "minecraft"];
 /// Direct children that mark a Minecraft game-content root. Launcher and
 /// library directories are deliberately absent: shared installation data is
 /// not evidence of the content a pack provides.
-const CONTENT_DIRECTORIES: &[&str] = &[
-    "config",
-    "kubejs",
-    "mods",
-    "resourcepacks",
-    "saves",
-    "scripts",
-    "shaderpacks",
-    "versions",
-];
+const EXTRA_CONTENT_DIRECTORIES: &[&str] = &["kubejs", "scripts", "versions"];
 const CONTENT_FILES: &[&str] = &["options.txt"];
 
 /// The legacy entry point of supported Forge 1.12.x profiles. Custom and
@@ -52,25 +46,39 @@ const LAUNCHWRAPPER: &str = "net.minecraft.launchwrapper.Launch";
 pub(super) fn parse(
     archive: &mut ZipArchive<File>,
     entries: &[Entry],
-    source_name: &str,
+    offer: &archive::Offer<'_>,
 ) -> anyhow::Result<PackInspection> {
+    let source_name = offer.name;
     ensure!(
         !source_name.trim().is_empty() && !source_name.chars().any(char::is_control),
         "pack has no usable name"
     );
-    let root = game_root(entries)?;
-    let target = resolve_target(archive, entries, &root)?;
+    let root = game_root(entries, offer.legacy_root)?;
+    let content = PackContent::Plain {
+        root: root.to_owned(),
+    };
+    let has_mods = archive::projection(entries, &content, "").any(|record| {
+        !record.entry.directory
+            && record
+                .destination
+                .split_once('/')
+                .is_some_and(|(category, _)| {
+                    ComponentKey::new(category).category() == Some(GameCategory::Mods)
+                })
+    });
+    let target = resolve_target(archive, launch_metadata(entries, root), has_mods)?;
     Ok(PackInspection {
         format: PackFormat::Plain,
         name: source_name.to_owned(),
+        plain_source_name: Some(source_name.to_owned()),
         version: None,
         minecraft_version: target.minecraft_version,
         loader: target.loader,
         target_evidence: target.evidence,
-        has_mods: has_mods(entries, &root),
+        has_mods,
         files: Vec::new(),
         missing_files: Vec::new(),
-        content: PackContent::Plain { root },
+        content,
         content_entries: Vec::new(),
         archive_prefix: String::new(),
     })
@@ -82,81 +90,82 @@ pub(super) fn parse(
 /// wrapper around either are candidates. A prefix only counts through its own
 /// direct children, so a named root is never credited for containing one, and
 /// arbitrary nesting never becomes a game root.
-fn game_root(entries: &[Entry]) -> anyhow::Result<String> {
-    let mut roots = BTreeSet::new();
+fn game_root<'a>(entries: &'a [Entry], legacy_root: Option<&str>) -> anyhow::Result<&'a str> {
+    let mut roots = BTreeMap::new();
     for entry in entries {
-        let mut parts = entry.path.split('/');
-        let Some(wrapper) = parts.next() else {
-            continue;
-        };
-        if marker_child(entry, "") {
-            roots.insert(String::new());
+        let mut candidates = [Some(""), None, None];
+        if let Some((wrapper, rest)) = entry.path.split_once('/') {
+            if !content_directory(&ComponentKey::new(wrapper)) {
+                candidates[1] = Some(wrapper);
+            }
+            if let Some((second, _)) = rest.split_once('/')
+                && NAMED_ROOTS.contains(&ComponentKey::new(second).as_str())
+            {
+                candidates[2] = entry.path.get(..wrapper.len() + 1 + second.len());
+            }
         }
-        let Some(second) = parts.next() else {
-            continue;
-        };
-        if !CONTENT_DIRECTORIES.contains(&wrapper.to_ascii_lowercase().as_str())
-            && marker_child(entry, wrapper)
-        {
-            roots.insert(wrapper.to_owned());
-        }
-        if NAMED_ROOTS.contains(&second.to_ascii_lowercase().as_str())
-            && marker_child(entry, &format!("{wrapper}/{second}"))
-        {
-            roots.insert(format!("{wrapper}/{second}"));
+        for root in candidates.into_iter().flatten() {
+            let Some(relative) = archive::relative_path(&entry.path, root) else {
+                continue;
+            };
+            if marker_child(relative, entry.directory) {
+                let usable = roots.entry(root).or_insert(false);
+                *usable |= archive::project_plain(entry, root).is_some() || is_profile(entry, root);
+            }
         }
     }
-    let mut roots = roots.into_iter();
-    let Some(first) = roots.next() else {
-        bail!("pack contains no Minecraft game content directory");
-    };
-    let rest: Vec<String> = roots.map(|root| named(&root).to_owned()).collect();
-    ensure!(
-        rest.is_empty(),
-        "pack contains several possible Minecraft game content directories: {} and {}",
-        named(&first),
-        rest.join(", ")
-    );
-    Ok(first)
+    let mut usable = roots
+        .iter()
+        .filter(|(_, usable)| **usable)
+        .map(|(&root, _)| root);
+    if let Some(first) = usable.next() {
+        let rest: Vec<_> = usable.map(named).collect();
+        ensure!(
+            rest.is_empty(),
+            "pack contains several possible Minecraft game content directories: {} and {}",
+            named(first),
+            rest.join(", ")
+        );
+        ensure!(
+            legacy_root.is_none_or(|saved| first == saved),
+            "the selected archive has a different Plain content root"
+        );
+        return Ok(first);
+    }
+    if roots.len() == 1
+        && let Some((root, _)) = roots.first_key_value()
+        && legacy_root == Some(root)
+    {
+        return Ok(root);
+    }
+    bail!("pack contains no supported Minecraft game content directory")
 }
 
-/// A root with no path text of its own is the archive root.
 fn named(root: &str) -> &str {
     if root.is_empty() { "(zip root)" } else { root }
 }
 
-/// Whether the entry is a direct child of `root` that marks game content.
-fn marker_child(entry: &Entry, root: &str) -> bool {
-    let Some(rest) = relative(entry, root) else {
-        return false;
-    };
-    let (first, deeper) = rest
-        .split_once('/')
-        .map_or((rest, false), |(first, _)| (first, true));
-    let child = first.to_ascii_lowercase();
-    // A deeper path implies that its first component is a directory.
-    if deeper || entry.directory {
-        CONTENT_DIRECTORIES.contains(&child.as_str())
-    } else {
-        CONTENT_FILES.contains(&child.as_str())
-    }
+fn content_directory(key: &ComponentKey) -> bool {
+    key.category().is_some() || EXTRA_CONTENT_DIRECTORIES.contains(&key.as_str())
 }
 
-/// The entry path below an archive prefix.
-fn relative<'a>(entry: &'a Entry, root: &str) -> Option<&'a str> {
-    let rest = if root.is_empty() {
-        entry.path.as_str()
+fn marker_child(relative: &str, directory: bool) -> bool {
+    let (first, descendant) = relative
+        .split_once('/')
+        .map_or((relative, false), |(first, _)| (first, true));
+    let key = ComponentKey::new(first);
+    if descendant || directory {
+        content_directory(&key)
     } else {
-        entry.path.strip_prefix(root)?.strip_prefix('/')?
-    };
-    (!rest.is_empty()).then_some(rest)
+        CONTENT_FILES.contains(&key.as_str())
+    }
 }
 
 /// The `versions/<id>/<id>.json` profiles inside the selected game root.
 fn launch_metadata<'a>(entries: &'a [Entry], root: &str) -> Vec<&'a Entry> {
     let mut profiles: Vec<&Entry> = entries
         .iter()
-        .filter(|entry| !entry.directory && is_profile(entry, root))
+        .filter(|entry| is_profile(entry, root))
         .collect();
     // Evidence is reported and selected independently of ZIP entry order.
     profiles.sort_by(|left, right| left.path.cmp(&right.path));
@@ -165,7 +174,10 @@ fn launch_metadata<'a>(entries: &'a [Entry], root: &str) -> Vec<&'a Entry> {
 
 /// A profile whose directory and file names agree, as launchers write it.
 fn is_profile(entry: &Entry, root: &str) -> bool {
-    let Some(rest) = relative(entry, root) else {
+    if entry.directory {
+        return false;
+    }
+    let Some(rest) = archive::relative_path(&entry.path, root) else {
         return false;
     };
     let Some(rest) = rest.strip_prefix("versions/") else {
@@ -191,11 +203,11 @@ struct Target {
 /// a hint only when every profile that identified one agrees.
 fn resolve_target(
     archive: &mut ZipArchive<File>,
-    entries: &[Entry],
-    root: &str,
+    metadata: Vec<&Entry>,
+    has_mods: bool,
 ) -> anyhow::Result<Target> {
     let mut profiles = Vec::new();
-    for entry in launch_metadata(entries, root) {
+    for entry in metadata {
         profiles.push(read_profile(
             &entry.path,
             &archive::metadata(archive, entry)?,
@@ -216,7 +228,7 @@ fn resolve_target(
     let [pin] = pins.as_slice() else {
         return Ok(choose_manually(&profiles));
     };
-    if pin.loader.is_none() && has_mods(entries, root) {
+    if pin.loader.is_none() && has_mods {
         // Mods prove neither Vanilla nor the loader they need.
         return Ok(choose_manually(&profiles));
     }
@@ -251,22 +263,6 @@ fn version_hint(profiles: &[Profile]) -> Option<String> {
     } else {
         None
     }
-}
-
-/// Whether the selected root ships mod files, which no Vanilla profile explains.
-fn has_mods(entries: &[Entry], root: &str) -> bool {
-    entries.iter().any(|entry| {
-        if entry.directory {
-            return false;
-        }
-        relative(entry, root).is_some_and(|rest| {
-            let mut parts = rest.split('/');
-            parts
-                .next()
-                .is_some_and(|first| first.eq_ignore_ascii_case("mods"))
-                && parts.next().is_some()
-        })
-    })
 }
 
 /// One distinct target the selected root pins, with the metadata evidencing it.
@@ -469,7 +465,15 @@ mod tests {
             zip.finish()?;
         }
         let mut zip = ZipArchive::new(File::open(&path)?)?;
-        parse(&mut zip, &entries, name)
+        parse(
+            &mut zip,
+            &entries,
+            &archive::Offer {
+                name,
+                mrpack_extension: false,
+                legacy_root: None,
+            },
+        )
     }
 
     fn vanilla(version: &str) -> String {

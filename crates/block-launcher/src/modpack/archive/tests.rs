@@ -5,7 +5,10 @@ use sha1::Digest as _;
 use tokio_util::sync::CancellationToken;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-use super::{extract_overrides, inspect};
+use super::{extract_overrides, inspect, inspect_with_review};
+use crate::modpack::{OverlayFile, ResourceCounts, ReviewFact, Sha256Digest};
+
+mod identity;
 
 fn index(game: &str) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({
@@ -99,7 +102,31 @@ fn overlays_are_ordered_and_scripts_are_copied_without_server_overrides() -> any
         ],
     )?;
     let before = fs::read(&source)?;
-    let mut inspection = inspect(&source)?;
+    let (mut inspection, review) = inspect_with_review(&source)?;
+    assert_eq!(
+        review.resources,
+        ReviewFact::Known(ResourceCounts {
+            configs: 1,
+            ..ResourceCounts::default()
+        })
+    );
+    assert_eq!(
+        review.overlays,
+        ReviewFact::Known(vec![
+            OverlayFile {
+                path: "config/example.txt".into(),
+                size: 6,
+                sha256: ReviewFact::Known(Sha256Digest(sha2::Sha256::digest(b"client").into())),
+            },
+            OverlayFile {
+                path: "kubejs/scripts/example.js".into(),
+                size: 12,
+                sha256: ReviewFact::Known(Sha256Digest(
+                    sha2::Sha256::digest(b"not executed").into(),
+                )),
+            },
+        ])
+    );
     assert!(inspection.select_target("1.21.1".into(), None).is_err());
     let target = temp.path().join("overrides");
     extract_overrides(&source, &inspection, &target, &CancellationToken::new())?;
@@ -137,6 +164,20 @@ fn rejects_escape_case_conflicts_and_file_directory_conflicts() -> anyhow::Resul
         (
             "download-case",
             vec![("overrides/Mods/example.jar", b"override".as_slice())],
+        ),
+        (
+            "cross-layer canonical alias",
+            vec![
+                ("overrides/config/café.cfg", b"base".as_slice()),
+                (
+                    "client-overrides/config/cafe\u{301}.cfg",
+                    b"client".as_slice(),
+                ),
+            ],
+        ),
+        (
+            "declared directory alias",
+            vec![("overrides/mod\u{17f}/example.jar", b"override".as_slice())],
         ),
         ("drive", vec![("overrides/C:/outside", b"x".as_slice())]),
     ] {
@@ -225,6 +266,11 @@ fn broken_or_unsupported_pack_markers_never_fall_back_to_plain() -> anyhow::Resu
     for (marker, value) in [
         ("wrapper/modrinth.index.json", b"{}".as_slice()),
         ("wrapper/manifest.json", b"{}".as_slice()),
+        // Valid manifest bytes must neither enable a noncanonical marker nor fall back to Plain.
+        (
+            "wrapper/manifeſt.json",
+            br#"{"manifestType":"minecraftModpack","manifestVersion":1,"name":"Alias","minecraft":{"version":"1.20.1"},"files":[]}"#.as_slice(),
+        ),
         ("wrapper/mmc-pack.json", b"{}".as_slice()),
         ("wrapper/instance.cfg", b"name=Example".as_slice()),
         ("wrapper/mcbbs.packmeta", b"{}".as_slice()),
@@ -367,6 +413,24 @@ fn cancellation_does_not_create_the_staging_directory() -> anyhow::Result<()> {
     let cancel = CancellationToken::new();
     cancel.cancel();
     assert!(extract_overrides(&source, &inspection, &target, &cancel).is_err());
+    assert!(!target.exists());
+    Ok(())
+}
+
+#[test]
+fn same_size_overlay_replacement_requires_reinspection() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let source = temp.path().join("plain.zip");
+    pack(&source, &[("config/value.txt", b"old")])?;
+    let mut inspection = inspect(&source)?;
+    inspection.select_target("1.20.1".into(), None)?;
+    pack(&source, &[("config/value.txt", b"new")])?;
+
+    let target = temp.path().join("result");
+    let error = extract_overrides(&source, &inspection, &target, &CancellationToken::new())
+        .err()
+        .context("a same-size replacement was accepted")?;
+    assert!(error.to_string().contains("inspect it again"));
     assert!(!target.exists());
     Ok(())
 }

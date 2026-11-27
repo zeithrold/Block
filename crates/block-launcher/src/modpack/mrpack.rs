@@ -7,8 +7,6 @@
 //! support it, is left to the version metadata lookup. Download URLs stay
 //! transient: errors and `Debug` output never repeat them.
 
-use std::collections::HashSet;
-
 use anyhow::{Context as _, bail, ensure};
 use serde_json::{Map, Value};
 
@@ -47,6 +45,7 @@ pub(super) fn parse(bytes: &[u8]) -> anyhow::Result<PackInspection> {
     let files = files(&index)?;
     Ok(PackInspection {
         format: PackFormat::Modrinth,
+        plain_source_name: None,
         name,
         version: Some(version),
         minecraft_version: Some(minecraft_version),
@@ -169,7 +168,7 @@ fn files(index: &Value) -> anyhow::Result<Vec<PackFile>> {
         "Modrinth pack declares too many files"
     );
     let mut files = Vec::with_capacity(declared.len());
-    let mut destinations = Vec::with_capacity(declared.len());
+    let mut destinations = super::archive::PortablePaths::default();
     for entry in declared {
         ensure!(entry.is_object(), "Modrinth pack file is not an object");
         let path = entry
@@ -186,7 +185,7 @@ fn files(index: &Value) -> anyhow::Result<Vec<PackFile>> {
             .context("Modrinth pack file has no size")?;
         let urls = downloads(entry)?;
         if let Some(required) = client {
-            destinations.push(destination_key(path));
+            destinations.declaration(path)?;
             files.push(PackFile {
                 path: path.to_owned(),
                 sha1,
@@ -197,38 +196,7 @@ fn files(index: &Value) -> anyhow::Result<Vec<PackFile>> {
             });
         }
     }
-    ensure_unique_destinations(&destinations)?;
     Ok(files)
-}
-
-/// Case-insensitive portable form used only to detect ambiguous destinations.
-fn destination_key(path: &str) -> String {
-    path.split(['/', '\\'])
-        .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>()
-        .join("/")
-        .to_ascii_lowercase()
-}
-
-fn ensure_unique_destinations(destinations: &[String]) -> anyhow::Result<()> {
-    let mut declared = HashSet::new();
-    for destination in destinations {
-        ensure!(
-            declared.insert(destination.as_str()),
-            "Modrinth pack declares the same destination twice"
-        );
-    }
-    for destination in destinations {
-        let mut prefix = destination.as_str();
-        while let Some((parent, _)) = prefix.rsplit_once('/') {
-            ensure!(
-                !declared.contains(parent),
-                "Modrinth pack declares a file where another file needs a directory"
-            );
-            prefix = parent;
-        }
-    }
-    Ok(())
 }
 
 /// Map the client environment to the launcher's required/optional selection.

@@ -500,6 +500,43 @@ fn create_pack_publishes_one_instance_and_resumes_the_same_operation() -> anyhow
 }
 
 #[test]
+fn create_pack_keeps_the_plain_source_name_separate_from_the_instance_name() -> anyhow::Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let library = library_at(temporary.path())?;
+    let source = temporary.path().join("clean.zip");
+    write_archive(&source, vec![("config/value", b"original".to_vec())])?;
+    let (mut inspected, review) = modpack::inspect_with_review(&source)?;
+    inspected.select_target(MINECRAFT_VERSION.into(), None)?;
+    let operation = uuid::Uuid::new_v4().to_string();
+    let create = |inspection| {
+        library.create_pack(
+            &operation,
+            &source,
+            inspection,
+            &PackSelection::default(),
+            configuration("My instance"),
+            &CancellationToken::new(),
+        )
+    };
+    let mut changed = inspected.clone();
+    changed.name = "Changed by caller".into();
+    assert!(
+        create(&changed).is_err(),
+        "published an edited source label"
+    );
+    assert!(!library.storage.library.join(&operation).exists());
+    let instance = create(&inspected)?;
+    assert_eq!(instance.name, "My instance");
+    let stored = modpack::descriptor::load(&instance.resource_directory)?;
+    assert_eq!(stored.schema_version, 1);
+    assert_eq!(stored.name, "clean");
+    assert_eq!(review.name, "clean");
+    let (reselected, _) = library.inspect_pack(&source, Some(&operation))?;
+    assert_eq!(reselected.name, "clean");
+    Ok(())
+}
+
+#[test]
 fn long_pack_name_can_be_replaced_without_changing_the_original_descriptor() -> anyhow::Result<()> {
     let temporary = tempfile::tempdir()?;
     let library = library_at(temporary.path())?;
@@ -1025,6 +1062,222 @@ fn use_offline_manifest(library: &mut Library) -> anyhow::Result<()> {
     seed_object(&store, ASSET_INDEX)?;
     library.executor = crate::executor::Executor::new(store.clone(), library.events.clone());
     library.store = store;
+    Ok(())
+}
+
+#[test]
+fn create_plain_uses_only_permitted_mod_evidence() -> anyhow::Result<()> {
+    use modpack::{ImportReviewSource, ImportReviewStatus, ReviewFact};
+
+    let temporary = tempfile::tempdir()?;
+    let library = library_at(temporary.path())?;
+    let cancel = CancellationToken::new();
+    let selection = PackSelection::default();
+    let mut baseline = None;
+    for (case, extra) in [
+        ("control", None),
+        ("omitted", Some("mods/.git/HEAD")),
+        ("equivalent", Some("modſ/.git/HEAD")),
+        ("permitted", Some("mods/example.dat")),
+    ] {
+        let parent = temporary.path().join(case);
+        fs::create_dir(&parent)?;
+        let source = parent.join("reviewed.zip");
+        let mut entries = vec![
+            (
+                "versions/1.20.1/1.20.1.json",
+                br#"{"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#.to_vec(),
+            ),
+            ("options.txt", b"settings".to_vec()),
+        ];
+        if let Some(extra) = extra {
+            entries.push((extra, b"inert".to_vec()));
+        }
+        write_archive(&source, entries)?;
+        let bytes = fs::read(&source)?;
+        let (offer, review) = modpack::inspect_with_review(&source)?;
+        assert_eq!(modpack::inspect(&source)?, offer);
+        let ImportReviewSource::Archive { file, .. } = review.source else {
+            anyhow::bail!("expected archive");
+        };
+        assert_eq!(review.minecraft_version, ReviewFact::Known("1.20.1".into()));
+        let direct = parent.join("direct");
+        modpack::extract_overrides(&file, &offer, &direct, &cancel)?;
+        assert_eq!(fs::read(direct.join("options.txt"))?, b"settings");
+        let id = uuid::Uuid::new_v4().to_string();
+        let create =
+            || library.create_pack(&id, &file, &offer, &selection, configuration(case), &cancel);
+        if case == "permitted" {
+            assert!(offer.has_mods);
+            assert_eq!(
+                (review.loader, review.client_mods, review.status),
+                (
+                    ReviewFact::Unknown,
+                    ReviewFact::Unknown,
+                    ImportReviewStatus::NeedsTarget
+                )
+            );
+            assert_eq!(fs::read(direct.join("mods/example.dat"))?, b"inert");
+            assert!(
+                create()
+                    .err()
+                    .context("unverified mod offer unexpectedly created")?
+                    .to_string()
+                    .contains("select the pack's")
+            );
+            assert!(!library.storage.library.join(&id).exists());
+        } else {
+            assert!(!offer.has_mods);
+            assert_eq!(
+                (review.loader, review.client_mods, review.status),
+                (
+                    ReviewFact::Known(None),
+                    ReviewFact::Known(0),
+                    ImportReviewStatus::Ready
+                )
+            );
+            if let Some(expected) = &baseline {
+                assert_eq!(&review.overlays, expected);
+            } else {
+                baseline = Some(review.overlays);
+            }
+            assert_eq!(fs::read_dir(&direct)?.count(), 1);
+            let instance = create()?;
+            assert_eq!(create()?.id, id);
+            let staged = instance.resource_directory.join(".block-pack/overrides");
+            assert_eq!(fs::read_dir(&staged)?.count(), 1);
+            assert_eq!(fs::read(staged.join("options.txt"))?, b"settings");
+            let reopened = library_at(temporary.path())?;
+            let (same, choices) = reopened.inspect_pack(&source, Some(&id))?;
+            assert_eq!(same.name, "reviewed");
+            assert_eq!(same.minecraft_version.as_deref(), Some("1.20.1"));
+            assert_eq!(choices, selection);
+            assert_eq!(reopened.catalog().snapshot()?.selection(&id)?.0.name, case);
+        }
+        assert_eq!(fs::read(&source)?, bytes);
+    }
+    assert_eq!(library.catalog().snapshot()?.instances.len(), 3);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn legacy_plain_retry_uses_original_staged_bytes_only() -> anyhow::Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let library = library_at(temporary.path())?;
+    let java = synthetic_java(temporary.path())?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let directory = library.storage.library.join(&id);
+    let sidecar = directory.join(".block-pack");
+    let overrides = sidecar.join("overrides");
+    fs::create_dir_all(&overrides)?;
+    // Verbatim schema-1 output of the historical writer; see the row 2 receipt.
+    let descriptor = br#"{
+  "schema_version": 1,
+  "format": "plain",
+  "name": "legacy",
+  "version": null,
+  "minecraft_version": "1.21.4",
+  "loader": null,
+  "files": [],
+  "missing_files": [],
+  "content": {
+    "format": "plain",
+    "root": ""
+  },
+  "content_entries": [
+    {
+      "path": "readme.txt",
+      "size": 5,
+      "directory": false
+    }
+  ]
+}"#;
+    let descriptor_path = sidecar.join("pack.json");
+    fs::write(&descriptor_path, descriptor)?;
+    fs::write(overrides.join("readme.txt"), b"dummy")?;
+    library.catalog().create_pack_instance(
+        id.clone(),
+        MINECRAFT_VERSION.into(),
+        directory,
+        None,
+        configuration_with_java("Legacy fixture", &java),
+    )?;
+    drop(library);
+
+    let mut library = library_at(temporary.path())?;
+    let source = temporary.path().join("renamed.zip");
+    let write = |name, bytes: &[u8]| {
+        write_archive(
+            &source,
+            vec![
+                ("mods/.git/HEAD", b"inert".to_vec()),
+                (name, bytes.to_vec()),
+            ],
+        )
+    };
+    write("readme.txt", b"other")?;
+    let cancel = CancellationToken::new();
+    for result in [
+        modpack::inspect(&source).map(|_| ()),
+        modpack::inspect_with_review(&source).map(|_| ()),
+        library.inspect_pack(&source, None).map(|_| ()),
+    ] {
+        assert!(
+            result
+                .err()
+                .context("legacy ZIP unexpectedly passed fresh inspection")?
+                .to_string()
+                .contains("no supported Minecraft")
+        );
+    }
+    let (reopened, selection) = library.inspect_pack(&source, Some(&id))?;
+    assert_eq!(reopened.name, "legacy");
+    assert_eq!(
+        reopened.minecraft_version.as_deref(),
+        Some(MINECRAFT_VERSION)
+    );
+    assert_eq!(reopened.loader, None);
+    assert_eq!(selection, PackSelection::default());
+    let extract = temporary.path().join("fresh-extract");
+    let error = modpack::extract_overrides(&source, &reopened, &extract, &cancel)
+        .err()
+        .context("legacy ZIP unexpectedly extracted")?;
+    assert!(error.to_string().contains("no supported Minecraft"));
+    assert!(!extract.exists());
+    let fresh = uuid::Uuid::new_v4().to_string();
+    let error = library
+        .create_pack(
+            &fresh,
+            &source,
+            &reopened,
+            &selection,
+            configuration("Fresh"),
+            &cancel,
+        )
+        .err()
+        .context("legacy ZIP unexpectedly created a new instance")?;
+    assert!(error.to_string().contains("no supported Minecraft"));
+    assert!(!library.storage.library.join(fresh).exists());
+
+    use_offline_manifest(&mut library)?;
+    library.install_pack(&id, &source, &cancel).await?;
+    let snapshot = library.catalog().snapshot()?;
+    assert_eq!(snapshot.instances.len(), 1);
+    assert_eq!(snapshot.selection(&id)?.1.status, InstallStatus::Ready);
+    let baseline = sidecar.join("baseline/readme.txt");
+    assert_eq!(fs::read(&baseline)?, b"dummy");
+    assert_eq!(fs::read(&descriptor_path)?, descriptor);
+
+    write("different.txt", b"other")?;
+    let error = library
+        .install_pack(&id, &source, &cancel)
+        .await
+        .err()
+        .context("changed declaration unexpectedly installed")?;
+    assert!(error.to_string().contains("does not match this pack"));
+    assert_eq!(fs::read(baseline)?, b"dummy");
+    assert_eq!(fs::read(descriptor_path)?, descriptor);
     Ok(())
 }
 

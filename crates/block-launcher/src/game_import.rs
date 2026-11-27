@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 pub(crate) mod chain;
 pub use chain::{ChainError, ChainReason};
 mod classification;
+mod directory_review;
 mod discovery;
 mod filtering;
 mod metadata;
@@ -15,8 +16,9 @@ mod profiles;
 pub(crate) use classification::{
     detect_loader, is_known_main_class, looks_like_minecraft_version, minecraft_version_from_id,
 };
+pub use directory_review::inspect_directory;
 pub use discovery::discover;
-pub(crate) use filtering::is_excluded_entry;
+pub(crate) use filtering::{ComponentKey, Exclusion, GameCategory};
 
 /// A bare ID identifies a selection but cannot authorize registration.
 #[derive(Debug, Clone, Serialize, Deserialize)]

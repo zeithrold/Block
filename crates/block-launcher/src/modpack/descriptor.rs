@@ -94,12 +94,11 @@ pub(crate) fn from_inspection(
         inspection.target_confirmed(),
         "select the pack's Minecraft and loader target"
     );
-    declared_optional_files(inspection, &selection.optional_files)?;
-    declared_optional_curse_files(inspection, &selection.optional_curse_files)?;
+    validate_selection(inspection, selection)?;
     let descriptor = PackDescriptor {
         schema_version: SCHEMA_VERSION,
         format: inspection.format,
-        name: inspection.name.clone(),
+        name: inspection.source_name()?.to_owned(),
         version: inspection.version.clone(),
         minecraft_version: inspection
             .minecraft_version
@@ -125,20 +124,44 @@ pub(crate) fn from_inspection(
                 project_id: missing.project_id,
                 file_id: missing.file_id,
                 required: missing.required,
-                selected: missing.required
-                    || selection
-                        .optional_curse_files
-                        .contains(&(missing.project_id, missing.file_id)),
+                selected: missing.selected_by(selection),
             })
             .collect(),
         content: inspection.content.clone(),
-        content_entries: inspection.content_entries.clone(),
+        content_entries: inspection
+            .content_entries
+            .iter()
+            .map(|entry| ContentEntry {
+                sha256: None,
+                ..entry.clone()
+            })
+            .collect(),
     };
     descriptor.validate()?;
     Ok(descriptor)
 }
 
 impl PackDescriptor {
+    pub(crate) fn reinspect(&self, source: &Path) -> anyhow::Result<PackInspection> {
+        let legacy_root = match &self.content {
+            PackContent::Plain { root } => Some(root.as_str()),
+            PackContent::Modrinth | PackContent::CurseForge { .. } | PackContent::Prism { .. } => {
+                None
+            }
+        };
+        let mut inspection = super::archive::inspect_existing(source, legacy_root)?;
+        ensure!(
+            self.matches_inspection(&inspection),
+            "the selected archive does not match this pack; select the original pack"
+        );
+        if legacy_root.is_some() {
+            inspection.select_target(self.minecraft_version.clone(), self.loader.clone())?;
+            inspection.name.clone_from(&self.name);
+            inspection.plain_source_name = Some(self.name.clone());
+        }
+        Ok(inspection)
+    }
+
     /// Whether this descriptor still describes the inspected declaration.
     ///
     /// Compares format, identity, loader, content-root metadata and every
@@ -157,7 +180,12 @@ impl PackDescriptor {
                     == inspection.minecraft_version.as_deref()
                     && self.loader == inspection.loader))
             && self.content == inspection.content
-            && self.content_entries == inspection.content_entries
+            && self.content_entries.len() == inspection.content_entries.len()
+            && self
+                .content_entries
+                .iter()
+                .zip(&inspection.content_entries)
+                .all(|(stored, inspected)| stored.same_declaration(inspected))
             && normalized_file_keys(self.files.iter().map(stored_file_key))
                 == normalized_file_keys(inspection.files.iter().map(inspected_file_key))
             && normalized_missing_keys(self.missing_files.iter().map(stored_missing_key))
@@ -193,21 +221,13 @@ impl PackDescriptor {
             text(version, "loader version")?;
         }
         self.validate_content()?;
-        let mut content = BTreeSet::new();
+        let mut content = super::archive::PortablePaths::default();
         for entry in &self.content_entries {
-            super::archive::validate_pack_path(&entry.path)?;
-            ensure!(
-                content.insert(entry.path.as_str()),
-                "pack metadata declares the same content entry twice"
-            );
+            content.entry(&entry.path, entry.directory)?;
         }
-        let mut paths = BTreeSet::new();
+        let mut paths = super::archive::PortablePaths::default();
         for file in &self.files {
-            destination_path(&file.path)?;
-            ensure!(
-                paths.insert(file.path.as_str()),
-                "pack metadata declares the same file twice"
-            );
+            paths.declaration(&file.path)?;
             digest(&file.sha1, SHA1_HEX, "sha1 hash")?;
             digest(&file.sha512, SHA512_HEX, "sha512 hash")?;
             ensure!(
@@ -382,6 +402,15 @@ fn normalized_missing_keys(keys: impl Iterator<Item = MissingKey>) -> Vec<Missin
     keys
 }
 
+/// Draft selections may only name optional files in the current inspection.
+pub(super) fn validate_selection(
+    inspection: &PackInspection,
+    selection: &PackSelection,
+) -> anyhow::Result<()> {
+    declared_optional_files(inspection, &selection.optional_files)?;
+    declared_optional_curse_files(inspection, &selection.optional_curse_files)
+}
+
 /// A selected optional file key must name one declared optional file.
 fn declared_optional_files(
     inspection: &PackInspection,
@@ -417,21 +446,6 @@ fn declared_optional_curse_files(
             "pack selection cannot select a required file"
         );
     }
-    Ok(())
-}
-
-/// A declared file is written under the instance's game content, never into the
-/// launcher's own metadata.
-fn destination_path(path: &str) -> anyhow::Result<()> {
-    super::archive::validate_pack_path(path)?;
-    ensure!(
-        !path
-            .split('/')
-            .next()
-            .unwrap_or_default()
-            .starts_with(".block-"),
-        "pack metadata writes into a reserved launcher path"
-    );
     Ok(())
 }
 
@@ -547,6 +561,7 @@ mod tests {
 
     fn modrinth(files: Vec<PackFile>) -> PackInspection {
         PackInspection {
+            plain_source_name: None,
             format: PackFormat::Modrinth,
             name: "Example Pack".to_owned(),
             version: Some("1.0.0".to_owned()),
@@ -564,6 +579,7 @@ mod tests {
 
     fn curseforge(missing_files: Vec<CurseFile>) -> PackInspection {
         PackInspection {
+            plain_source_name: None,
             format: PackFormat::CurseForge,
             name: "Example Pack".to_owned(),
             version: Some("2.1.0".to_owned()),
@@ -839,7 +855,7 @@ mod tests {
         let instance = temp.path().join("instance");
         let base = base_document()?;
 
-        let cases: [JsonCase; 7] = [
+        let cases: [JsonCase; 8] = [
             ("parent escape", |document| {
                 document["files"][0]["path"] = json!("../escape.jar");
             }),
@@ -855,6 +871,12 @@ mod tests {
             ("duplicate path", |document| {
                 let first = document["files"][0].clone();
                 document["files"] = json!([first.clone(), first]);
+            }),
+            ("equivalent declarations", |document| {
+                let mut other = document["files"][0].clone();
+                document["files"][0]["path"] = json!("config/café.cfg");
+                other["path"] = json!("config/cafe\u{301}.cfg");
+                document["files"] = json!([document["files"][0], other]);
             }),
             ("sha1", |document| {
                 document["files"][0]["sha1"] = json!("abc")

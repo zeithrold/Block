@@ -82,6 +82,7 @@ pub(super) fn parse(bytes: &[u8]) -> anyhow::Result<PackInspection> {
     let missing_files = missing_files(&manifest.files)?;
     Ok(PackInspection {
         format: PackFormat::CurseForge,
+        plain_source_name: None,
         name: text(&manifest.name, "modpack name")?,
         version: manifest
             .version

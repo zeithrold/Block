@@ -14,9 +14,14 @@ mod mrpack;
 mod plain;
 pub(crate) mod prepare;
 mod prism;
+mod review;
 
 use archive::validate_pack_path;
-pub use archive::{extract_overrides, inspect};
+pub use archive::{extract_overrides, inspect, inspect_with_review};
+pub use review::{
+    ImportReview, ImportReviewSource, ImportReviewStatus, OverlayFile, PublicationIdentity,
+    ResourceCounts, ReviewDependency, ReviewDependencyId, ReviewFact, Sha256Digest,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +53,8 @@ pub struct PackInspection {
     pub has_mods: bool,
     pub files: Vec<PackFile>,
     pub missing_files: Vec<CurseFile>,
+    // A Plain archive's source label comes from the offer, not its bytes.
+    plain_source_name: Option<String>,
     content: PackContent,
     content_entries: Vec<ContentEntry>,
     archive_prefix: String,
@@ -59,6 +66,14 @@ struct ContentEntry {
     path: String,
     size: u64,
     directory: bool,
+    #[serde(skip)]
+    sha256: Option<Sha256Digest>,
+}
+
+impl ContentEntry {
+    fn same_declaration(&self, other: &Self) -> bool {
+        self.path == other.path && self.size == other.size && self.directory == other.directory
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +123,40 @@ pub struct PackSelection {
 }
 
 impl PackInspection {
+    fn source_name(&self) -> anyhow::Result<&str> {
+        if let Some(original) = &self.plain_source_name {
+            anyhow::ensure!(
+                original == &self.name,
+                "pack name changed; inspect it again"
+            );
+            return Ok(original);
+        }
+        Ok(&self.name)
+    }
+
+    /// Preview the current draft without changing the original source facts.
+    ///
+    /// # Errors
+    /// Rejects keys that are stale or refer to required entries.
+    pub fn review_status(&self, selection: &PackSelection) -> anyhow::Result<ImportReviewStatus> {
+        descriptor::validate_selection(self, selection)?;
+        Ok(self.status_for_valid_selection(selection))
+    }
+
+    fn status_for_valid_selection(&self, selection: &PackSelection) -> ImportReviewStatus {
+        if !self.target_confirmed() {
+            ImportReviewStatus::NeedsTarget
+        } else if self
+            .missing_files
+            .iter()
+            .any(|file| file.selected_by(selection))
+        {
+            ImportReviewStatus::UnverifiedSelectedFiles
+        } else {
+            ImportReviewStatus::Ready
+        }
+    }
+
     /// The target must be identified by the pack or explicitly chosen.
     #[must_use]
     pub fn target_confirmed(&self) -> bool {
@@ -167,6 +216,13 @@ impl PackInspection {
 }
 
 impl CurseFile {
+    fn selected_by(&self, selection: &PackSelection) -> bool {
+        self.required
+            || selection
+                .optional_curse_files
+                .contains(&(self.project_id, self.file_id))
+    }
+
     #[must_use]
     pub fn project_url(&self) -> String {
         format!("https://www.curseforge.com/projects/{}", self.project_id)

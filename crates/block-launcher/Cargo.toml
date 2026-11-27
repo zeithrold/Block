@@ -11,6 +11,7 @@ block-download.workspace = true
 tracing.workspace = true
 futures-util.workspace = true
 regex.workspace = true
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 reqwest.workspace = true
 quick-xml = { version = "0.41", features = ["serialize"] }
 semver = "1"
@@ -37,7 +38,7 @@ same-file = "1"
 widestring = "1"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 tempfile.workspace = true

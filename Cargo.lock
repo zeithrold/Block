@@ -808,6 +808,7 @@ dependencies = [
  "flate2",
  "fs2",
  "futures-util",
+ "icu_normalizer",
  "interprocess",
  "md-5",
  "quick-xml",
