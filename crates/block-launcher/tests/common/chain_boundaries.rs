@@ -101,7 +101,7 @@ fn rejected(
 #[test]
 fn malformed_parent_documents_do_not_create_a_catalog() -> anyhow::Result<()> {
     use ChainReason::{
-        Alias, Cycle, InvalidDocument, InvalidId, InvalidParent, MismatchedId, UnsupportedFormat,
+        Cycle, InvalidDocument, InvalidId, InvalidParent, MismatchedId, UnsupportedFormat,
     };
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().canonicalize()?.join("minecraft");
@@ -157,7 +157,7 @@ fn malformed_parent_documents_do_not_create_a_catalog() -> anyhow::Result<()> {
         let original = tmp.path().join("moved-parent");
         fs::rename(parent.parent().context("parent directory")?, &original)?;
         std::os::unix::fs::symlink(original, parent.parent().context("parent directory")?)?;
-        rejected(&catalog, &candidate, Alias, parent_id)?;
+        rejected(&catalog, &candidate, ChainReason::Alias, parent_id)?;
     }
     Ok(())
 }

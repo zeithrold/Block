@@ -1,7 +1,7 @@
 use super::{index, pack};
 use crate::modpack::{
-    ImportReviewSource, ImportReviewStatus, ResourceCounts, ReviewFact, descriptor,
-    extract_overrides, inspect, inspect_with_review,
+    ImportReviewStatus, ResourceCounts, ReviewFact, descriptor, extract_overrides, inspect,
+    inspect_with_review,
 };
 use std::fs;
 
@@ -162,6 +162,7 @@ fn equivalent_destinations_are_rejected_before_extraction() -> anyhow::Result<()
 #[cfg(unix)]
 #[test]
 fn plain_review_file_reopens_with_the_offered_format_and_display_name() -> anyhow::Result<()> {
+    use crate::modpack::ImportReviewSource;
     use std::os::unix::fs::symlink;
 
     let temp = tempfile::tempdir()?;
