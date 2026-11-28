@@ -199,13 +199,16 @@ fn batch_review_keeps_admitted_profiles_after_offer_replacement() -> anyhow::Res
         .next()
         .context("lost admitted version")?
         .as_ref()
-        .unwrap();
+        .map_err(|error| anyhow::anyhow!("expected an admitted version: {error:?}"))?;
     assert!(rows.next().is_none());
     assert_eq!(plan.source, GameSource::VersionDirectory);
     assert!(
         matches!(&plan.target, CandidateTarget::Ready { minecraft, loader: None } if minecraft == "1.20.1")
     );
-    assert_eq!(plan.output.unwrap().totals().bytes.0, 5);
+    let output = plan
+        .output
+        .map_err(|error| anyhow::anyhow!("expected a projection: {error:?}"))?;
+    assert_eq!(output.totals().bytes.0, 5);
     let BatchReview::Ordinary(review) = batch::inspect(&path, &cancel)? else {
         anyhow::bail!("replacement split into versions");
     };

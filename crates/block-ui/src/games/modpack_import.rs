@@ -640,11 +640,14 @@ impl State {
     pub(super) fn chrome(&self, language: Language) -> (String, String) {
         match self.phase {
             Phase::Preview => (
-                tr!(language, if self.preview.as_ref().is_some_and(|p| p.detail.is_some()) {
-                    "modpack.preview.detail"
-                } else {
-                    "modpack.preview.list"
-                }),
+                tr!(
+                    language,
+                    if self.preview.as_ref().is_some_and(|p| p.detail.is_some()) {
+                        "modpack.preview.detail"
+                    } else {
+                        "modpack.preview.list"
+                    }
+                ),
                 tr!(language, "modpack.preview.note"),
             ),
             Phase::Choose => (
@@ -734,7 +737,10 @@ impl Block {
         self.receive_pack_inspected(
             request,
             source,
-            Ok(PackReview::Ordinary(Box::new(inspection), PackSelection::default())),
+            Ok(PackReview::Ordinary(
+                Box::new(inspection),
+                PackSelection::default(),
+            )),
             cx,
         );
         if name == "modpack-review" {
@@ -1422,7 +1428,12 @@ impl Block {
                 state.phase = Phase::Choose;
             }
             Phase::Installing => state.cancel.cancel(),
-            Phase::Choose | Phase::Review | Phase::Preview | Phase::Blocked | Phase::Stopped | Phase::Complete => {}
+            Phase::Choose
+            | Phase::Review
+            | Phase::Preview
+            | Phase::Blocked
+            | Phase::Stopped
+            | Phase::Complete => {}
         }
     }
 
@@ -1584,7 +1595,9 @@ impl Block {
         result: Result<PackReview, String>,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.shell.pack_import.phase != Phase::Inspecting || !self.shell.pack_import.accepts(request) {
+        if self.shell.pack_import.phase != Phase::Inspecting
+            || !self.shell.pack_import.accepts(request)
+        {
             return;
         }
         let state = &mut self.shell.pack_import;
@@ -6181,7 +6194,10 @@ mod tests {
                 view.receive_pack_inspected(
                     initial,
                     original.clone(),
-                    Ok(PackReview::Ordinary(Box::new(inspection.clone()), PackSelection::default())),
+                    Ok(PackReview::Ordinary(
+                        Box::new(inspection.clone()),
+                        PackSelection::default(),
+                    )),
                     cx,
                 );
             });
@@ -6216,7 +6232,10 @@ mod tests {
                 view.receive_pack_inspected(
                     same,
                     original.clone(),
-                    Ok(PackReview::Ordinary(Box::new(inspection.clone()), PackSelection::default())),
+                    Ok(PackReview::Ordinary(
+                        Box::new(inspection.clone()),
+                        PackSelection::default(),
+                    )),
                     cx,
                 );
             });
@@ -6239,7 +6258,10 @@ mod tests {
                 view.receive_pack_inspected(
                     other,
                     root.path().join("other.mrpack"),
-                    Ok(PackReview::Ordinary(Box::new(other_inspection), PackSelection::default())),
+                    Ok(PackReview::Ordinary(
+                        Box::new(other_inspection),
+                        PackSelection::default(),
+                    )),
                     cx,
                 );
             });
@@ -6357,7 +6379,10 @@ mod tests {
             view.receive_pack_inspected(
                 next,
                 PathBuf::from("other.mrpack"),
-                Ok(PackReview::Ordinary(Box::new(inspection), PackSelection::default())),
+                Ok(PackReview::Ordinary(
+                    Box::new(inspection),
+                    PackSelection::default(),
+                )),
                 cx,
             );
         });

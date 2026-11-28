@@ -1,5 +1,5 @@
-use super::*;
 use super::super::{Phase, tests::receive_inspection};
+use super::*;
 use anyhow::Context as _;
 
 #[path = "preview_shortcut_tests.rs"]
@@ -36,8 +36,15 @@ fn abandoned_inspection_cannot_settle_the_replacement(cx: &mut gpui::TestAppCont
                 v.shell.pack_import.begin_inspection();
                 v.shell.pack_import.request = Some(new);
                 let current = v.shell.pack_import.cancel.clone();
-                v.receive_pack_inspected(old, path.clone(),
-                    Ok(PackReview::Ordinary(Box::new(pack.clone()), PackSelection::default())), cx);
+                v.receive_pack_inspected(
+                    old,
+                    path.clone(),
+                    Ok(PackReview::Ordinary(
+                        Box::new(pack.clone()),
+                        PackSelection::default(),
+                    )),
+                    cx,
+                );
                 v.receive_pack_inspected(old, path.clone(), Err("late".into()), cx);
                 let s = &v.shell.pack_import;
                 assert_eq!(s.request, Some(new));
@@ -76,7 +83,11 @@ fn picker_versions_preserve_exact_detail_and_never_install(cx: &mut gpui::TestAp
         cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(720.)));
         let mut previous = None;
         for (index, fixture) in fixtures.lines().enumerate() {
-            let bytes = fixture.as_bytes().as_chunks::<2>().0.iter()
+            let bytes = fixture
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
                 .collect::<anyhow::Result<Vec<_>>>()?;
             std::fs::write(&archive, &bytes)?;
@@ -87,7 +98,8 @@ fn picker_versions_preserve_exact_detail_and_never_install(cx: &mut gpui::TestAp
             let chosen = archive.clone();
             cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
             cx.run_until_parked();
-            let id = view.read_with(cx, |v, _| v.shell.pack_import.request)
+            let id = view
+                .read_with(cx, |v, _| v.shell.pack_import.request)
                 .context("picker did not start an inspection")?;
             if let Some(old) = previous {
                 view.update(cx, |v, cx| {
@@ -100,11 +112,27 @@ fn picker_versions_preserve_exact_detail_and_never_install(cx: &mut gpui::TestAp
             assert!(cx.debug_bounds("modpack-confirm").is_none());
             let blocked = view.read_with(cx, |v, _| -> anyhow::Result<_> {
                 let s = &v.shell.pack_import;
-                let p = s.preview.as_ref().context("worker did not produce a preview")?;
+                let p = s
+                    .preview
+                    .as_ref()
+                    .context("worker did not produce a preview")?;
                 let docs: Vec<_> = p.plans.rows().keys().map(|k| k.document.as_str()).collect();
-                let bad = p.plans.rows().keys().last().context("missing blocked row")?;
+                let bad = p
+                    .plans
+                    .rows()
+                    .keys()
+                    .last()
+                    .context("missing blocked row")?;
                 if index == 0 {
-                    assert_eq!(docs, ["versions/1.20.1/1.20.1.json", "versions/a/a.json", "versions/b/b.json", "versions/lost/lost.json"]);
+                    assert_eq!(
+                        docs,
+                        [
+                            "versions/1.20.1/1.20.1.json",
+                            "versions/a/a.json",
+                            "versions/b/b.json",
+                            "versions/lost/lost.json"
+                        ]
+                    );
                     assert_eq!(p.selected.len(), 3);
                     assert!(p.detail.is_none());
                 } else if index == 1 {
@@ -128,7 +156,9 @@ fn picker_versions_preserve_exact_detail_and_never_install(cx: &mut gpui::TestAp
                 }
                 if index != 2 && index != 3 {
                     for lang in Language::ALL {
-                        assert!(preview_copy::status(&p.plans.rows()[bad], lang).contains("absent"));
+                        assert!(
+                            preview_copy::status(&p.plans.rows()[bad], lang).contains("absent")
+                        );
                     }
                 }
                 assert!(s.inspection.is_none() && s.name.is_none() && s.operation_id.is_none());
@@ -144,12 +174,26 @@ fn picker_versions_preserve_exact_detail_and_never_install(cx: &mut gpui::TestAp
                     let mut foreign = b.clone();
                     foreign.archive_sha256 = [0; 32];
                     v.handle_pack_import(Action::PreviewDetail(id, foreign), window, cx);
-                    assert!(v.shell.pack_import.preview.as_ref().is_some_and(|p| p.detail.is_none()));
+                    assert!(
+                        v.shell
+                            .pack_import
+                            .preview
+                            .as_ref()
+                            .is_some_and(|p| p.detail.is_none())
+                    );
                     for key in [b, blocked.clone()] {
                         v.handle_pack_import(Action::PreviewDetail(id, key.clone()), window, cx);
-                        assert_eq!(v.page_spec().wizard, Some(WizardKey::PackPreview(id, Some(key))));
+                        assert_eq!(
+                            v.page_spec().wizard,
+                            Some(WizardKey::PackPreview(id, Some(key)))
+                        );
                         v.handle(UiAction::WizardBack, window, cx);
-                        let p = v.shell.pack_import.preview.as_ref().context("Back discarded the preview")?;
+                        let p = v
+                            .shell
+                            .pack_import
+                            .preview
+                            .as_ref()
+                            .context("Back discarded the preview")?;
                         assert!(p.detail.is_none());
                         assert_eq!(p.selected.len(), 2);
                     }

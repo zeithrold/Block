@@ -61,12 +61,17 @@ fn plans_keep_exact_keys_and_the_blocked_sibling() -> anyhow::Result<()> {
         };
         let rows = plans.rows();
         assert_eq!(rows.len(), if missing { 2 } else { 1 });
-        let ready = rows[&key("versions/1.20.1/1.20.1.json")].as_ref().unwrap();
+        let ready = rows[&key("versions/1.20.1/1.20.1.json")]
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!("expected an admitted version: {error:?}"))?;
         assert_eq!(ready.source, batch::GameSource::SharedRoot);
         assert!(
             matches!(&ready.target, CandidateTarget::Ready { minecraft, loader: None } if minecraft == "1.20.1")
         );
-        assert_eq!(ready.output.unwrap().totals().bytes.0, 4);
+        let output = ready
+            .output
+            .map_err(|error| anyhow::anyhow!("expected a projection: {error:?}"))?;
+        assert_eq!(output.totals().bytes.0, 4);
         if missing {
             assert!(matches!(&rows[&key("versions/lost/lost.json")],
                 Err(batch::Block::CandidateBlocked(e)) if e.version == "absent" && e.reason == ChainReason::Missing));

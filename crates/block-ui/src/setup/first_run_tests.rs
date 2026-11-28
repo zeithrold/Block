@@ -353,12 +353,11 @@ fn direct_registration_keeps_the_new_game_library_default(cx: &mut gpui::TestApp
         )?;
         let old = crate::setup_storage::save_game_parent(&data, &root.path().join("new-games"))?;
         let (engine, messages) = Engine::with_root(data.clone())?;
-        let report = block_launcher::game_import::discover(
-            &block_launcher::game_import::DiscoveryRoots {
+        let report =
+            block_launcher::game_import::discover(&block_launcher::game_import::DiscoveryRoots {
                 adjacent_minecraft: Some(source.clone()),
                 official_launcher: None,
-            },
-        );
+            });
         let [detected] = report.candidates.as_slice() else {
             anyhow::bail!("Expected one discovered game: {report:?}");
         };

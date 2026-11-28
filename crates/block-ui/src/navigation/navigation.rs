@@ -350,7 +350,9 @@ impl PageSpec {
             Some(WizardKey::Pack(PackPhase::Inspecting)) => "pack_inspecting",
             Some(WizardKey::Pack(PackPhase::Review)) => "pack_review",
             Some(WizardKey::PackPreview(_, Some(_))) => "pack_version_detail",
-            Some(WizardKey::PackPreview(_, None) | WizardKey::Pack(PackPhase::Preview)) => "pack_versions",
+            Some(WizardKey::PackPreview(_, None) | WizardKey::Pack(PackPhase::Preview)) => {
+                "pack_versions"
+            }
             Some(WizardKey::Pack(PackPhase::Installing)) => "pack_installing",
             Some(WizardKey::Pack(PackPhase::Blocked)) => "pack_blocked",
             Some(WizardKey::Pack(PackPhase::Stopped)) => "pack_stopped",

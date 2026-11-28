@@ -29,7 +29,9 @@ use block_launcher::{
     crash::{CrashReport, ExitOutcome},
     executor::{ExecutionEvent, Executor},
     library::Library,
-    modpack::{FreshInspection, PackInspection, PackSelection, batch::Plans, inspect_fresh_cancellable},
+    modpack::{
+        FreshInspection, PackInspection, PackSelection, batch::Plans, inspect_fresh_cancellable,
+    },
     plan::compile,
     recipe::LaunchRecipe,
     resolver::{ResolveContext, resolve},
@@ -396,12 +398,15 @@ impl Engine {
                 ensure!(!cancel.is_cancelled(), "pack import cancelled");
                 let Some(instance) = instance else {
                     return Ok(match inspect_fresh_cancellable(&selected, &cancel)? {
-                        FreshInspection::Ordinary(pack) => PackReview::Ordinary(pack, PackSelection::default()),
+                        FreshInspection::Ordinary(pack) => {
+                            PackReview::Ordinary(pack, PackSelection::default())
+                        }
                         FreshInspection::Versions(plans) => PackReview::Versions(plans),
                     });
                 };
                 let library = Library::new(root, Arc::new(|_| {}), Arc::new(|_| {}))?;
-                let (pack, selection) = library.inspect_pack_cancellable(&selected, Some(&instance), &cancel)?;
+                let (pack, selection) =
+                    library.inspect_pack_cancellable(&selected, Some(&instance), &cancel)?;
                 Ok::<_, anyhow::Error>(PackReview::Ordinary(Box::new(pack), selection))
             })
             .await
@@ -3063,7 +3068,10 @@ mod tests {
             "Fixture discovery did not produce a reviewed candidate: {candidate:?}"
         );
         candidate.name = name.into();
-        report.candidates.pop().context("Missing discovered candidate")
+        report
+            .candidates
+            .pop()
+            .context("Missing discovered candidate")
     }
 
     fn import_selection(
