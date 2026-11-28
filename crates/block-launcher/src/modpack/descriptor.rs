@@ -95,6 +95,7 @@ pub(crate) fn from_inspection(
         "select the pack's Minecraft and loader target"
     );
     validate_selection(inspection, selection)?;
+    inspection.require_ordinary()?;
     let descriptor = PackDescriptor {
         schema_version: SCHEMA_VERSION,
         format: inspection.format,
@@ -142,14 +143,18 @@ pub(crate) fn from_inspection(
 }
 
 impl PackDescriptor {
-    pub(crate) fn reinspect(&self, source: &Path) -> anyhow::Result<PackInspection> {
+    pub(crate) fn reinspect(
+        &self,
+        source: &Path,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<PackInspection> {
         let legacy_root = match &self.content {
             PackContent::Plain { root } => Some(root.as_str()),
             PackContent::Modrinth | PackContent::CurseForge { .. } | PackContent::Prism { .. } => {
                 None
             }
         };
-        let mut inspection = super::archive::inspect_existing(source, legacy_root)?;
+        let mut inspection = super::archive::inspect_existing(source, legacy_root, cancel)?;
         ensure!(
             self.matches_inspection(&inspection),
             "the selected archive does not match this pack; select the original pack"
@@ -285,25 +290,18 @@ impl PackDescriptor {
 /// unsafe archive content, cancellation, I/O failures, and an instance that
 /// already carries different pack metadata.
 pub(crate) fn stage(
-    source: &Path,
-    inspected: &PackInspection,
-    selection: &PackSelection,
+    source: super::Admitted,
+    descriptor: PackDescriptor,
     instance_dir: &Path,
     cancel: &CancellationToken,
 ) -> anyhow::Result<PackDescriptor> {
     ensure!(!cancel.is_cancelled(), "pack import cancelled");
-    let descriptor = from_inspection(inspected, selection)?;
     if let Some(published) = published(instance_dir)? {
         return only_if_same(published, &descriptor);
     }
     let attempt = instance_dir.join(format!("{PREPARING_PREFIX}{}", Uuid::new_v4()));
     fs::create_dir(&attempt)?;
-    super::extract_overrides(
-        source,
-        inspected,
-        &attempt.join(OVERRIDES_DIRECTORY),
-        cancel,
-    )?;
+    source.extract(&attempt.join(OVERRIDES_DIRECTORY), cancel)?;
     persist(&attempt.join(DESCRIPTOR_FILE), &descriptor)?;
 
     let lock = lock_metadata(instance_dir)?;
@@ -532,6 +530,22 @@ mod tests {
 
     type JsonCase = (&'static str, fn(&mut Value));
 
+    fn stage(
+        path: &Path,
+        inspection: &PackInspection,
+        selection: &PackSelection,
+        instance: &Path,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<PackDescriptor> {
+        ensure!(!cancel.is_cancelled(), "pack import cancelled");
+        super::stage(
+            super::super::Admitted::new(path, inspection, cancel)?,
+            from_inspection(inspection, selection)?,
+            instance,
+            cancel,
+        )
+    }
+
     fn digests(seed: &str) -> (String, String) {
         (
             format!("{:x}", sha1::Sha1::digest(seed.as_bytes())),
@@ -561,6 +575,7 @@ mod tests {
 
     fn modrinth(files: Vec<PackFile>) -> PackInspection {
         PackInspection {
+            candidate: None,
             plain_source_name: None,
             format: PackFormat::Modrinth,
             name: "Example Pack".to_owned(),
@@ -579,6 +594,7 @@ mod tests {
 
     fn curseforge(missing_files: Vec<CurseFile>) -> PackInspection {
         PackInspection {
+            candidate: None,
             plain_source_name: None,
             format: PackFormat::CurseForge,
             name: "Example Pack".to_owned(),
@@ -1058,7 +1074,7 @@ mod tests {
         let instance = temp.path().join("instance");
         fs::create_dir(&instance)?;
 
-        // An unreadable source leaves its own attempt behind, unpublished.
+        // Source admission happens before an attempt can be created.
         let broken = temp.path().join("broken.mrpack");
         fs::write(&broken, b"not a zip")?;
         assert!(
@@ -1072,11 +1088,7 @@ mod tests {
             .is_err()
         );
         assert!(!instance.join(METADATA_DIRECTORY).exists());
-        let failed = attempts(&instance)?;
-        assert_eq!(failed.len(), 1, "{failed:?}");
-        let failed = instance.join(&failed[0]);
-        assert!(!failed.join(DESCRIPTOR_FILE).exists());
-        assert!(!failed.join(OVERRIDES_DIRECTORY).exists());
+        assert!(attempts(&instance)?.is_empty());
 
         // Cancellation stages nothing at all.
         let cancelled = CancellationToken::new();
@@ -1085,9 +1097,9 @@ mod tests {
             stage(&broken, &inspection, &selection, &instance, &cancelled).is_err(),
             "cancelled staging"
         );
-        assert_eq!(attempts(&instance)?.len(), 1);
+        assert!(attempts(&instance)?.is_empty());
 
-        // The same instance accepts a later attempt and keeps the failed sibling.
+        // The same instance accepts a later valid offer.
         let source = temp.path().join("synthetic.mrpack");
         synthetic_pack(&source)?;
         let inspected = super::super::inspect(&source)?;
@@ -1099,7 +1111,7 @@ mod tests {
             &CancellationToken::new(),
         )?;
         assert_eq!(load(&instance)?, descriptor);
-        assert_eq!(attempts(&instance)?.len(), 1);
+        assert!(attempts(&instance)?.is_empty());
 
         // A published descriptor that disagrees is neither adopted nor replaced.
         let existing = temp.path().join("existing");

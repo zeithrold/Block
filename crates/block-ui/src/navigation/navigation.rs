@@ -268,11 +268,12 @@ pub(super) enum DetailKey {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WizardKey {
     Authentication(AuthStep),
     Game(WizardStep, Option<WizardPage>),
     Pack(PackPhase),
+    PackPreview(uuid::Uuid, Option<block_launcher::modpack::CandidateKey>),
 }
 
 /// Content selection and motion use the same page and region identity.
@@ -288,6 +289,11 @@ pub(super) struct PageSpec {
 }
 
 impl PageSpec {
+    pub(super) fn setup_game_choice(&self) -> bool {
+        self.page == Page::GameWizard
+            && self.key.first_run == Some(super::first_run::Stage::GameChoice)
+    }
+
     pub(super) const fn page_label(&self) -> &'static str {
         match self.page {
             Page::Home => "home",
@@ -343,6 +349,8 @@ impl PageSpec {
             Some(WizardKey::Pack(PackPhase::Choose)) => "pack_choose",
             Some(WizardKey::Pack(PackPhase::Inspecting)) => "pack_inspecting",
             Some(WizardKey::Pack(PackPhase::Review)) => "pack_review",
+            Some(WizardKey::PackPreview(_, Some(_))) => "pack_version_detail",
+            Some(WizardKey::PackPreview(_, None) | WizardKey::Pack(PackPhase::Preview)) => "pack_versions",
             Some(WizardKey::Pack(PackPhase::Installing)) => "pack_installing",
             Some(WizardKey::Pack(PackPhase::Blocked)) => "pack_blocked",
             Some(WizardKey::Pack(PackPhase::Stopped)) => "pack_stopped",
@@ -359,8 +367,7 @@ impl Block {
         let task = current.is_some();
         let page = match current {
             Some(Task::Authentication) => Page::Authentication,
-            Some(Task::GameWizard) => Page::GameWizard,
-            Some(Task::GameChoice) => Page::FirstRun,
+            Some(Task::GameWizard | Task::GameChoice) => Page::GameWizard,
             None => match tab {
                 Tab::Home => Page::Home,
                 Tab::Onboarding => Page::FirstRun,
@@ -413,8 +420,9 @@ impl Block {
         {
             Some(WizardKey::Authentication(auth.motion_key()))
         } else if page == Page::GameWizard && self.pack_wizard_active() {
-            Some(WizardKey::Pack(self.shell.pack_import.phase))
-        } else if page == Page::GameWizard && matches!(self.form, Some(Form::Instance(_))) {
+            Some(self.shell.pack_import.wizard_key())
+        } else if current == Some(Task::GameWizard) && matches!(self.form, Some(Form::Instance(_)))
+        {
             Some(WizardKey::Game(
                 self.shell.wizard.step,
                 self.wizard_outer_page(),
@@ -429,7 +437,8 @@ impl Block {
                 auth,
                 task,
                 providers: page == Page::Providers,
-                first_run: (page == Page::FirstRun).then_some(self.shell.first_run.stage),
+                first_run: (page == Page::FirstRun || current == Some(Task::GameChoice))
+                    .then_some(self.shell.first_run.stage),
             },
             detail,
             wizard,

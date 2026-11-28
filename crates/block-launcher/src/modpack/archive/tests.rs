@@ -9,6 +9,26 @@ use super::{extract_overrides, inspect, inspect_with_review};
 use crate::modpack::{OverlayFile, ResourceCounts, ReviewFact, Sha256Digest};
 
 mod identity;
+mod versions;
+
+#[test]
+fn cancellation_after_successful_admission_leaves_no_extraction_directory() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("Garden.zip");
+    pack(&path, &[("options.txt", b"garden")])?;
+    let offer = inspect(&path)?;
+    let cancel = CancellationToken::new();
+    let admitted = super::Admitted::new(&path, &offer, &cancel)?;
+    cancel.cancel();
+    let dest = temp.path().join("copy");
+    let error = admitted
+        .extract(&dest, &cancel)
+        .err()
+        .context("cancelled copy published")?;
+    assert_eq!(error.to_string(), "pack import cancelled");
+    assert!(!dest.exists());
+    Ok(())
+}
 
 fn index(game: &str) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({
@@ -312,7 +332,7 @@ fn plain_pack_requires_explicit_target_and_excludes_launcher_state() -> anyhow::
             ("launcher_accounts.json", b"excluded account marker"),
             ("launcher_settings.json", b"launcher configuration"),
             ("libraries/source.jar", b"not imported"),
-            ("versions/custom/custom.json", b"{}"),
+            ("versions/custom/notes.json", b"{}"),
             ("installer.exe", b"not executed"),
         ],
     )?;

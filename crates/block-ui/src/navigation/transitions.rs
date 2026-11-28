@@ -157,7 +157,7 @@ impl Block {
             let snapshot = Rc::new(self.visual_snapshot(cx));
             let page = SceneKey::Page(spec.key);
             let detail = SceneKey::Detail(spec.detail.clone());
-            let wizard = spec.wizard.map(SceneKey::Wizard);
+            let wizard = spec.wizard.clone().map(SceneKey::Wizard);
             let page_changed = self
                 .motion
                 .page

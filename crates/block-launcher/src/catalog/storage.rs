@@ -203,10 +203,34 @@ impl Catalog {
         };
         let lock = open_lock(&self.root.join("catalog.lock"))?;
         fs2::FileExt::lock_exclusive(&lock)?;
+        let (mut table, mut document) = self.read_document()?;
+        let result = operation(&mut document.snapshot)?;
+        if write {
+            validate_snapshot(&document.snapshot)?;
+            if let Some(storage) = &storage {
+                for instance in &document.snapshot.instances {
+                    storage.validate_game_location(&instance.resource_directory)?;
+                    storage.validate_game_location(&instance.game_directory)?;
+                }
+            }
+            let section = crate::config::from_json(&serde_json::to_value(&document)?)?;
+            table.insert(crate::config::CATALOG_SECTION.into(), section);
+            crate::config::write(&self.root, &table)?;
+        }
+        Ok(result)
+    }
+
+    /// Read the atomically published document for preflight without creating
+    /// a lock. Mutations still take the ordinary transaction locks.
+    pub(crate) fn published_snapshot(&self) -> anyhow::Result<Snapshot> {
+        Ok(self.read_document()?.1.snapshot)
+    }
+
+    fn read_document(&self) -> anyhow::Result<(toml::Table, Document)> {
         let path = self.root.join(crate::config::FILE);
         reject_symlink(&path)?;
-        let mut table = crate::config::load(&self.root)?;
-        let mut document = match table.get(crate::config::CATALOG_SECTION) {
+        let table = crate::config::load(&self.root)?;
+        let document = match table.get(crate::config::CATALOG_SECTION) {
             Some(section) => {
                 ensure!(
                     section
@@ -228,20 +252,7 @@ impl Catalog {
             "unsupported catalog schema; original file was preserved"
         );
         validate_snapshot(&document.snapshot)?;
-        let result = operation(&mut document.snapshot)?;
-        if write {
-            validate_snapshot(&document.snapshot)?;
-            if let Some(storage) = &storage {
-                for instance in &document.snapshot.instances {
-                    storage.validate_game_location(&instance.resource_directory)?;
-                    storage.validate_game_location(&instance.game_directory)?;
-                }
-            }
-            let section = crate::config::from_json(&serde_json::to_value(&document)?)?;
-            table.insert(crate::config::CATALOG_SECTION.into(), section);
-            crate::config::write(&self.root, &table)?;
-        }
-        Ok(result)
+        Ok((table, document))
     }
 }
 

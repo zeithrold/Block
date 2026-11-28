@@ -6,6 +6,14 @@
 //! reads.
 #![expect(clippy::redundant_pub_crate, reason = "Private import presentation.")]
 
+#[path = "modpack_import/preview.rs"]
+mod preview;
+#[path = "modpack_import/preview_copy.rs"]
+mod preview_copy;
+
+use crate::engine::PackReview;
+use block_launcher::modpack::CandidateKey;
+use preview::Preview;
 use std::{collections::BTreeSet, path::PathBuf};
 
 use block_launcher::{
@@ -41,6 +49,8 @@ pub(super) enum Action {
     /// One optional CurseForge reference, named by project and file ID.
     ToggleCurse(u64, u64),
     ToggleRequired,
+    TogglePreview(uuid::Uuid, CandidateKey),
+    PreviewDetail(uuid::Uuid, CandidateKey),
     Confirm,
     Stop,
     Retry,
@@ -66,6 +76,7 @@ pub(super) enum Phase {
     Choose,
     Inspecting,
     Review,
+    Preview,
     Installing,
     Blocked,
     Stopped,
@@ -249,6 +260,7 @@ pub(super) struct State {
     /// Source that owns the currently retained name and choices.
     accepted_source: Option<PathBuf>,
     pub inspection: Option<PackInspection>,
+    preview: Option<Preview>,
     /// Present while a plain archive's target still needs explicit choices.
     pub draft: Option<TargetDraft>,
     pub selected_files: BTreeSet<String>,
@@ -288,6 +300,7 @@ impl Default for State {
             source: None,
             accepted_source: None,
             inspection: None,
+            preview: None,
             draft: None,
             selected_files: BTreeSet::new(),
             selected_curse_files: BTreeSet::new(),
@@ -437,6 +450,7 @@ impl State {
             source: self.source.clone(),
             accepted_source: self.accepted_source.clone(),
             inspection: self.inspection.clone(),
+            preview: self.preview.as_ref().map(Preview::snapshot),
             draft: self.draft.clone(),
             selected_files: self.selected_files.clone(),
             selected_curse_files: self.selected_curse_files.clone(),
@@ -562,7 +576,10 @@ impl State {
     /// Inspect a candidate without discarding the last accepted archive's name.
     /// A failed inspection must not destroy the user's draft.
     fn begin_inspection(&mut self) {
+        self.cancel.cancel();
+        self.cancel = CancellationToken::new();
         self.inspection = None;
+        self.preview = None;
         self.reset_target();
         self.error = None;
         self.phase = Phase::Inspecting;
@@ -622,6 +639,14 @@ impl State {
     /// The wizard heading copy for the current phase.
     pub(super) fn chrome(&self, language: Language) -> (String, String) {
         match self.phase {
+            Phase::Preview => (
+                tr!(language, if self.preview.as_ref().is_some_and(|p| p.detail.is_some()) {
+                    "modpack.preview.detail"
+                } else {
+                    "modpack.preview.list"
+                }),
+                tr!(language, "modpack.preview.note"),
+            ),
             Phase::Choose => (
                 tr!(language, "modpack.header.choose.title"),
                 tr!(language, "modpack.header.choose.description"),
@@ -709,7 +734,7 @@ impl Block {
         self.receive_pack_inspected(
             request,
             source,
-            Ok((inspection, PackSelection::default())),
+            Ok(PackReview::Ordinary(Box::new(inspection), PackSelection::default())),
             cx,
         );
         if name == "modpack-review" {
@@ -950,6 +975,7 @@ impl Block {
             return false;
         };
         self.pack_import_closed();
+        self.shell.pack_import = State::default();
         self.form = None;
         if let Some(draft) = return_to.draft.take() {
             self.restore_first_run_draft(draft);
@@ -968,6 +994,31 @@ impl Block {
             self.open_import_games(window, cx);
         }
         true
+    }
+
+    /// Leaving the whole task never reopens its source. A shortcut from setup
+    /// borrowed the form slot; return that slot to its owner before leaving.
+    pub(super) fn exit_pack_shortcut(&mut self) {
+        let source_kind = self.shell.pack_import.source_drawer_kind.take();
+        let context = self.shell.pack_import.return_to.take();
+        if source_kind.is_some() || context.is_some() {
+            self.pack_import_closed();
+            self.shell.pack_import = State::default();
+        }
+        if let Some(kind) = source_kind {
+            self.shell.wizard.kind = kind;
+            self.shell.wizard.step = WizardStep::GetStarted;
+        }
+        if let Some(context) = context {
+            self.form = None;
+            if let Some(draft) = context.draft {
+                self.restore_first_run_draft(draft);
+            }
+        }
+    }
+
+    pub(super) fn pack_has_return_context(&self) -> bool {
+        self.shell.pack_import.return_to.is_some()
     }
 
     /// Leave the directory-import sheet before entering the page task.
@@ -1013,6 +1064,7 @@ impl Block {
         let state = &mut self.shell.pack_import;
         state.request = None;
         if state.phase == Phase::Inspecting {
+            state.cancel.cancel();
             state.phase = Phase::Choose;
         }
         if let Some(draft) = state.draft.as_mut()
@@ -1106,6 +1158,8 @@ impl Block {
                 return;
             }
             Action::Choose => self.choose_pack_source(cx),
+            Action::TogglePreview(id, key) => self.toggle_pack_preview(id, &key),
+            Action::PreviewDetail(id, key) => self.open_pack_preview_detail(id, key, cx),
             Action::ToggleFile(path) => self.shell.pack_import.toggle_file(&path),
             Action::ToggleCurse(project, file) => {
                 self.shell.pack_import.toggle_curse(project, file);
@@ -1126,6 +1180,9 @@ impl Block {
             }
             Action::Stop => self.stop_pack_import(),
             Action::Retry => {
+                if self.shell.pack_import.phase == Phase::Preview {
+                    return;
+                }
                 if self.shell.pack_import.inspection.is_none() {
                     if let Some(source) = self.shell.pack_import.source.clone()
                         && self.shell.pack_import.request.is_none()
@@ -1213,7 +1270,7 @@ impl Block {
         if state.request.is_some()
             || !matches!(
                 state.phase,
-                Phase::Choose | Phase::Review | Phase::Blocked | Phase::Stopped
+                Phase::Choose | Phase::Review | Phase::Preview | Phase::Blocked | Phase::Stopped
             )
         {
             return;
@@ -1244,7 +1301,7 @@ impl Block {
         selection: Result<Option<PathBuf>, ()>,
         cx: &mut Context<'_, Self>,
     ) {
-        if !self.shell.pack_import.accepts(request) {
+        if self.shell.pack_import.running() || !self.shell.pack_import.accepts(request) {
             return;
         }
         self.shell.pack_import.request = None;
@@ -1272,7 +1329,12 @@ impl Block {
         let state = &mut self.shell.pack_import;
         state.request = Some(request);
         self.motion_dirty = true;
-        engine.inspect_pack(request, source, state.instance.clone());
+        engine.inspect_pack(
+            request,
+            source,
+            state.instance.clone(),
+            state.cancel.clone(),
+        );
         cx.notify();
     }
 
@@ -1355,11 +1417,12 @@ impl Block {
         let state = &mut self.shell.pack_import;
         match state.phase {
             Phase::Inspecting => {
+                state.cancel.cancel();
                 state.request = None;
                 state.phase = Phase::Choose;
             }
             Phase::Installing => state.cancel.cancel(),
-            Phase::Choose | Phase::Review | Phase::Blocked | Phase::Stopped | Phase::Complete => {}
+            Phase::Choose | Phase::Review | Phase::Preview | Phase::Blocked | Phase::Stopped | Phase::Complete => {}
         }
     }
 
@@ -1518,10 +1581,10 @@ impl Block {
         &mut self,
         request: uuid::Uuid,
         source: PathBuf,
-        result: Result<(PackInspection, PackSelection), String>,
+        result: Result<PackReview, String>,
         cx: &mut Context<'_, Self>,
     ) {
-        if !self.shell.pack_import.accepts(request) {
+        if self.shell.pack_import.phase != Phase::Inspecting || !self.shell.pack_import.accepts(request) {
             return;
         }
         let state = &mut self.shell.pack_import;
@@ -1530,7 +1593,20 @@ impl Block {
         state.source = Some(source.clone());
         let mut archive_name = None;
         match result {
-            Ok((inspection, selection)) => {
+            Ok(PackReview::Versions(plans)) => {
+                self.release_pack_tracker();
+                let state = &mut self.shell.pack_import;
+                *state = State {
+                    source: Some(source),
+                    phase: Phase::Preview,
+                    preview: Some(Preview::new(request, plans)),
+                    return_to: state.return_to.take(),
+                    source_drawer_kind: state.source_drawer_kind.take(),
+                    ..State::default()
+                };
+            }
+            Ok(PackReview::Ordinary(inspection, selection)) => {
+                let inspection = *inspection;
                 if state.operation_id.is_none() && state.accepted_source.as_deref() != Some(&source)
                 {
                     state.name = None;
@@ -1756,6 +1832,7 @@ impl Block {
                     .debug_selector(|| "modpack-heading".into()),
             );
         content = content.child(match state.phase {
+            Phase::Preview => self.pack_preview_body(state, language, cx),
             Phase::Choose => self.modpack_choose_body(state, language),
             Phase::Inspecting => self.modpack_working_body(
                 tr!(language, "modpack.inspecting.progress"),
@@ -2640,6 +2717,13 @@ impl Block {
     ) -> AnyElement {
         let state = &self.shell.pack_import;
         let (id, label, action, variant, disabled) = match state.phase {
+            Phase::Preview => (
+                "modpack-choose",
+                self.pack_choose_again_label(state, language),
+                Action::Choose,
+                ButtonVariant::Outline,
+                state.request.is_some(),
+            ),
             Phase::Choose => (
                 "modpack-choose",
                 tr!(language, "modpack.action.choose"),
@@ -2891,7 +2975,7 @@ mod tests {
         Ok(())
     }
 
-    fn receive_inspection(
+    pub(super) fn receive_inspection(
         view: &Entity<Block>,
         cx: &mut gpui::VisualTestContext,
         receiver: &mut tokio::sync::mpsc::Receiver<crate::Message>,
@@ -2968,6 +3052,28 @@ mod tests {
                 original.read_with(cx, |field, cx| field.value(cx)),
                 "Keep this game"
             );
+            click_pack(cx, "wizard-copy-games")?;
+            for close in ["task-back", "task-close"] {
+                // The current directory sheet has no pack row. Dispatch the
+                // existing shortcut action with the actual source sheet open.
+                view.update_in(cx, |view, window, cx| {
+                    view.handle(UiAction::PackImport(Action::Open), window, cx);
+                });
+                cx.simulate_path_prompt_response(|_| None);
+                click_pack(cx, close)?;
+                if close == "task-back" {
+                    assert!(view.read_with(cx, |view, _| view.shell.drawer() == Some(crate::shell::Drawer::ImportGames)
+                        && view.router.game_wizard()
+                        && matches!(&view.form, Some(crate::Form::Instance(form)) if form.name.entity_id() == original.entity_id())));
+                }
+            }
+            click_pack(cx, "discard-game-stay")?;
+            assert!(view.read_with(cx, |view, _| view.pack_wizard_active()));
+            click_pack(cx, "task-close")?;
+            click_pack(cx, "discard-game-confirm")?;
+            assert!(view.read_with(cx, |view, _| !view.router.game_wizard()
+                && view.form.is_none()
+                && !view.shell.surfaces.is_open()));
             Ok(())
         })();
         assert!(result.is_ok(), "{result:?}");
@@ -3056,11 +3162,15 @@ mod tests {
             cx.simulate_path_prompt_response(|_| None);
             cx.run_until_parked();
             assert!(view.read_with(cx, |view, cx| view.held_pack_parent_draft_id(cx).is_some()));
-            click_pack(cx, "wizard-back")?;
-            assert_eq!(
-                view.read_with(cx, |view, _| view.shell.wizard.step),
-                WizardStep::GetStarted
-            );
+            click_pack(cx, "task-back")?;
+            assert!(view.read_with(cx, |view, _| view.page_spec().setup_game_choice()
+                && matches!(&view.form, Some(crate::Form::Instance(form)) if form.name.entity_id() == name.entity_id())));
+            click_pack(cx, "setup-import-pack")?;
+            cx.simulate_path_prompt_response(|_| None);
+            click_pack(cx, "task-close")?;
+            assert!(view.read_with(cx, |view, _| view.shell.first_run.stage == crate::first_run::Stage::Overview
+                && !view.shell.surfaces.is_open()
+                && matches!(&view.form, Some(crate::Form::Instance(form)) if form.name.entity_id() == name.entity_id())));
             crate::test_support::press(cx, "cmd-q");
             cx.run_until_parked();
             assert!(view.read_with(cx, |view, _| {
@@ -4429,10 +4539,7 @@ mod tests {
                             "a visual snapshot must not take the live draft"
                         );
                     });
-                    assert!(cx.debug_bounds("task-close").is_none());
-                    cx.update(|window, cx| {
-                        view.update(cx, |view, cx| view.handle(UiAction::CancelForm, window, cx));
-                    });
+                    click_pack(cx, "task-back")?;
                     assert!(
                         view.read_with(cx, |view, cx| {
                             view.shell.first_run.stage == Stage::GameChoice
@@ -4599,10 +4706,7 @@ mod tests {
                     Tab::Home
                 };
                 assert_eq!(view.read_with(cx, |view, _| view.router.tab()), tab);
-                assert!(cx.debug_bounds("task-close").is_none());
-                cx.update(|window, cx| {
-                    view.update(cx, |view, cx| view.handle(UiAction::CancelForm, window, cx));
-                });
+                click_pack(cx, "task-close")?;
                 assert!(view.read_with(cx, |view, _| !view.shell.surfaces.is_open()
                     && view.router.tab() == tab
                     && !view.pack_wizard_active()));
@@ -6068,6 +6172,7 @@ mod tests {
                 let mut view = crate::tests::test_view(window, cx);
                 view.preferences.reduce_motion = true;
                 view.start_pack_wizard(cx);
+                view.shell.pack_import.begin_inspection();
                 view.shell.pack_import.request = Some(initial);
                 view
             });
@@ -6076,7 +6181,7 @@ mod tests {
                 view.receive_pack_inspected(
                     initial,
                     original.clone(),
-                    Ok((inspection.clone(), PackSelection::default())),
+                    Ok(PackReview::Ordinary(Box::new(inspection.clone()), PackSelection::default())),
                     cx,
                 );
             });
@@ -6111,7 +6216,7 @@ mod tests {
                 view.receive_pack_inspected(
                     same,
                     original.clone(),
-                    Ok((inspection.clone(), PackSelection::default())),
+                    Ok(PackReview::Ordinary(Box::new(inspection.clone()), PackSelection::default())),
                     cx,
                 );
             });
@@ -6134,7 +6239,7 @@ mod tests {
                 view.receive_pack_inspected(
                     other,
                     root.path().join("other.mrpack"),
-                    Ok((other_inspection, PackSelection::default())),
+                    Ok(PackReview::Ordinary(Box::new(other_inspection), PackSelection::default())),
                     cx,
                 );
             });
@@ -6215,6 +6320,7 @@ mod tests {
         // An unreadable replacement displays the attempted source and retains the editor.
         let failed = uuid::Uuid::new_v4();
         view.update(cx, |view, cx| {
+            view.shell.pack_import.begin_inspection();
             view.shell.pack_import.request = Some(failed);
             view.receive_pack_inspected(
                 failed,
@@ -6251,7 +6357,7 @@ mod tests {
             view.receive_pack_inspected(
                 next,
                 PathBuf::from("other.mrpack"),
-                Ok((inspection, PackSelection::default())),
+                Ok(PackReview::Ordinary(Box::new(inspection), PackSelection::default())),
                 cx,
             );
         });

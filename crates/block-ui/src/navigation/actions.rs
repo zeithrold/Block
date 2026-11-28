@@ -172,12 +172,46 @@ fn motion_direction(action: &UiAction) -> motion::Direction {
 impl Block {
     /// Route one interaction: apply the ordering guards once, dispatch
     /// exhaustively, then settle the frame.
+    fn resolve_game_back(&self, action: UiAction) -> UiAction {
+        // Resolve Back before interception so the dirty barrier sees precisely
+        // the draft this step will release (not the destination it preserves).
+        match action {
+            UiAction::NavigationBack if self.page_spec().setup_game_choice() => {
+                UiAction::ExitGameWizard
+            }
+            UiAction::NavigationBack | UiAction::WizardBack
+                if self.pack_wizard_active()
+                    && self.game_wizard_has_step_back()
+                    && !self.shell.pack_import.has_preview_list_parent()
+                    && (self.pack_shortcut_preserves_current_draft()
+                        || self.pack_has_return_context()) =>
+            {
+                UiAction::CancelForm
+            }
+            UiAction::NavigationBack
+                if self.pack_wizard_active() && !self.game_wizard_has_step_back() =>
+            {
+                UiAction::ExitGameWizard
+            }
+            UiAction::NavigationBack
+                if self.router.game_wizard()
+                    && self.router.tab() != Tab::Onboarding
+                    && !self.game_wizard_has_step_back() =>
+            {
+                UiAction::ExitGameWizard
+            }
+            UiAction::NavigationBack if self.router.game_wizard() => UiAction::WizardBack,
+            other => other,
+        }
+    }
+
     pub(super) fn handle(
         &mut self,
         action: UiAction,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let action = self.resolve_game_back(action);
         self.motion_dirty = true;
         self.shell.focus_generation = self.shell.focus_generation.wrapping_add(1);
         self.motion.direction = motion_direction(&action);
@@ -307,12 +341,7 @@ impl Block {
             UiAction::InstancePageDone => self.finish_instance_page(false, window, cx),
             UiAction::InstancePageCancel => self.finish_instance_page(true, window, cx),
             UiAction::CancelForm => self.cancel_or_finish_form(window, cx),
-            UiAction::ExitGameWizard => {
-                if self.shell.wizard.page.is_some() {
-                    self.back_game_wizard(cx);
-                }
-                self.cancel_or_finish_form(window, cx);
-            }
+            UiAction::ExitGameWizard => self.exit_game_task(window, cx),
             UiAction::DeleteInstanceId(id) => self.request_instance_delete(id, window, cx),
             UiAction::ConfirmDelete => self.confirm_instance_delete(window, cx),
             UiAction::InstanceTarget(target) => self.edit_instance_draft(|form| {
@@ -552,6 +581,20 @@ impl Block {
     }
 
     fn back_wizard_focus(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !self.router.game_wizard() {
+            return;
+        }
+        if self.pack_wizard_active() && self.back_pack_preview_detail(window, cx) {
+            return;
+        }
+        if self.pack_wizard_active() && !self.game_wizard_has_step_back() {
+            return;
+        }
+        if self.router.tab() == Tab::Onboarding && !self.game_wizard_has_step_back() {
+            self.enter_setup_game_choice(cx);
+            self.focus.focus(window, cx);
+            return;
+        }
         let page = self.shell.wizard.page;
         self.back_game_wizard(cx);
         if self.shell.wizard.page.is_none()
@@ -560,6 +603,28 @@ impl Block {
             self.focus_wizard_card(page, window, cx);
         } else {
             self.focus_field(false, window, cx);
+        }
+    }
+
+    fn exit_game_task(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.page_spec().page != super::navigation::Page::GameWizard
+            || self.finish_completed_pack(window, cx)
+        {
+            return;
+        }
+        let setup = self.router.tab() == Tab::Onboarding;
+        if self.router.game_wizard() {
+            self.exit_pack_shortcut();
+            if !setup {
+                self.pack_import_closed();
+            }
+        }
+        if setup {
+            self.first_run_overview(window, cx);
+        } else {
+            self.form = None;
+            self.shell.wizard.cancel_loader_request();
+            self.router.leave_task();
         }
     }
 
@@ -626,6 +691,7 @@ impl Block {
             action,
             UiAction::SaveInstance
                 | UiAction::WizardNext
+                | UiAction::WizardBack
                 | UiAction::ExitGameWizard
                 | UiAction::NavigationBack
                 | UiAction::CancelForm
@@ -651,10 +717,11 @@ impl Block {
     /// busy operation except the actions the busy policy allows, and the one
     /// action that retries the save its own operation is holding.
     fn action_allowed(&self, action: &UiAction) -> bool {
-        if !self.busy {
-            return true;
+        if self.busy || self.is_game_navigation(action) {
+            self.can_activate(action)
+        } else {
+            true
         }
-        self.can_activate(action)
     }
 
     /// An active pack installation must be explicitly stopped before leaving.
@@ -667,6 +734,7 @@ impl Block {
         let leaving = matches!(
             action,
             UiAction::CancelForm
+                | UiAction::ExitGameWizard
                 | UiAction::NavigationBack
                 | UiAction::Tab(_)
                 | UiAction::CloseWindow
@@ -751,7 +819,13 @@ impl Block {
             return false;
         }
         let leaving = match action {
-            UiAction::ExitGameWizard => self.router.game_wizard(),
+            UiAction::ExitGameWizard => {
+                self.router.game_wizard()
+                    && (self.router.tab() != Tab::Onboarding
+                        || self.changed_pack_draft_id(cx).is_some()
+                            && (self.pack_has_return_context()
+                                || self.pack_shortcut_preserves_current_draft()))
+            }
             UiAction::CancelForm | UiAction::NavigationBack => {
                 self.pack_wizard_active()
                     || self.router.game_wizard()
@@ -832,9 +906,7 @@ impl Block {
             let returns_to_source = self.pack_shortcut_preserves_current_draft()
                 && matches!(
                     action,
-                    UiAction::CancelForm
-                        | UiAction::ExitGameWizard
-                        | UiAction::FirstRun(first_run::Action::Back)
+                    UiAction::CancelForm | UiAction::FirstRun(first_run::Action::Back)
                 );
             if returns_to_source || !self.game_wizard_changed(cx) {
                 return None;
@@ -848,8 +920,29 @@ impl Block {
 
     /// Whether an action may run while another operation is in progress.
     pub(super) fn can_activate(&self, action: &UiAction) -> bool {
+        let game_navigation = self.is_game_navigation(action);
+        if self.busy
+            && self.pending_creation.is_some()
+            && (game_navigation
+                || matches!(action, UiAction::CloseWindow | UiAction::QuitApplication))
+        {
+            return false;
+        }
+        if game_navigation {
+            return !self.shell.import_games.running;
+        }
         Self::available_while_busy(action)
             || matches!(action, UiAction::Play) && self.play_queue_eligible()
+    }
+
+    fn is_game_navigation(&self, action: &UiAction) -> bool {
+        matches!(
+            action,
+            UiAction::WizardBack
+                | UiAction::ExitGameWizard
+                | UiAction::NavigationBack
+                | UiAction::CancelForm
+        ) && self.page_spec().page == super::navigation::Page::GameWizard
     }
 
     /// Play may be queued while an install/repair is keeping the app busy.
@@ -952,14 +1045,6 @@ impl Block {
         } else if matches!(self.form, Some(Form::EditInstance(_))) {
             if self.shell.editor.page.is_some() {
                 self.finish_instance_page(false, window, cx);
-            } else {
-                self.cancel_or_finish_form(window, cx);
-            }
-        } else if self.router.game_wizard() {
-            if self.shell.wizard.page.is_some() {
-                self.back_wizard_focus(window, cx);
-            } else if self.router.tab() == Tab::Onboarding {
-                self.route_first_run(first_run::Action::Back, window, cx);
             } else {
                 self.cancel_or_finish_form(window, cx);
             }

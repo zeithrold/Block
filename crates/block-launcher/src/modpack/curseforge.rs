@@ -81,6 +81,7 @@ pub(super) fn parse(bytes: &[u8]) -> anyhow::Result<PackInspection> {
     let overrides = overrides(manifest.overrides)?;
     let missing_files = missing_files(&manifest.files)?;
     Ok(PackInspection {
+        candidate: None,
         format: PackFormat::CurseForge,
         plain_source_name: None,
         name: text(&manifest.name, "modpack name")?,

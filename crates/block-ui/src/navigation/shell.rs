@@ -25,6 +25,75 @@ static BRAND: LazyLock<Arc<Image>> = LazyLock::new(|| {
     ))
 });
 
+#[derive(IntoElement)]
+struct GameTitle {
+    title: String,
+    button: super::components::Control,
+    muted: u32,
+    preferences: super::motion::Preferences,
+}
+
+impl gpui::RenderOnce for GameTitle {
+    fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        let Self {
+            title,
+            button,
+            muted,
+            preferences,
+        } = self;
+        let state = window.use_keyed_state("game-title-hover", cx, |_, _| {
+            super::motion::HoverDecoration::default()
+        });
+        let (hover, running) = state
+            .read(cx)
+            .sample(cx.background_executor().now(), preferences);
+        if running {
+            window.request_animation_frame();
+        }
+        let label = div()
+            .id("game-title-label")
+            .debug_selector(|| "game-title-label".into())
+            .relative()
+            .min_w_0()
+            .child(div().truncate().child(title))
+            .child(
+                div()
+                    .id("game-title-underline")
+                    .debug_selector(|| "game-title-underline".into())
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .w(gpui::relative(hover))
+                    .border_b_1()
+                    .border_dashed()
+                    .border_color(rgb(muted)),
+            );
+        let button = button
+            .relative()
+            .max_w_full()
+            .h(px(32.))
+            .px(px(20.))
+            .child(label)
+            .child(
+                div()
+                    .absolute()
+                    .right(px(6. - 3. * hover))
+                    .opacity(0.6 + 0.4 * hover)
+                    .child(super::design::Icon::ChevronDown.render(14., muted)),
+            );
+        div()
+            .id("game-title-hover-area")
+            .max_w_full()
+            .child(button)
+            .on_hover(move |hovered, window, cx| {
+                state.update(cx, |state, cx| {
+                    state.set_hovered(*hovered, cx.background_executor().now(), preferences)
+                });
+                window.refresh();
+            })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Drawer {
     ImportGames,
@@ -215,6 +284,7 @@ pub(super) fn brand(size: f32) -> impl IntoElement {
 }
 
 impl Block {
+    #[cfg(test)]
     pub(super) fn wizard_task_active(&self) -> bool {
         self.page_spec().task
     }
@@ -278,6 +348,9 @@ impl Block {
     pub(super) fn navigation_title(&self) -> String {
         let language = self.language();
         let page = self.page_spec().page;
+        if page == super::navigation::Page::GameWizard {
+            return tr!(language, "nav.create_game");
+        }
         if page == super::navigation::Page::Authentication {
             return tr!(language, "nav.accounts");
         }
@@ -296,12 +369,6 @@ impl Block {
                     tr!(language, "nav.launch_settings")
                 }
             },
-            Some(Form::Instance(_))
-                if page == super::navigation::Page::GameWizard
-                    && self.router.tab() != Tab::Onboarding =>
-            {
-                tr!(language, "nav.create_game")
-            }
             _ => match self.router.tab() {
                 Tab::Home => "Block".to_owned(),
                 Tab::Onboarding if self.shell.first_run.enabled => match self.shell.first_run.stage
@@ -363,24 +430,84 @@ impl Block {
             .child(icon)
     }
 
-    fn show_wizard_exit(&self) -> bool {
-        self.shell.auth.as_ref().map_or_else(
-            || !self.router.game_wizard() || !self.game_wizard_has_step_back(),
-            |auth| !auth.can_go_back() && !auth.reviewing_identity(),
-        )
+    fn game_title(&self, title: String, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let muted = self.palette.muted;
+        let preferences = self.motion_preferences();
+        let button = self
+            .button_with_variant(
+                "task-close",
+                "",
+                UiAction::ExitGameWizard,
+                super::components::ButtonVariant::Ghost,
+                cx,
+            )
+            .aria_label(format!(
+                "{title}: {}",
+                tr!(self.language(), "chrome.close_setup")
+            ));
+        GameTitle {
+            title,
+            button,
+            muted,
+            preferences,
+        }
     }
 
-    fn wizard_exit_action(&self, first_run: bool) -> UiAction {
-        if self.shell.auth.is_some() {
-            UiAction::AuthCancel
-        } else if self.pack_shortcut_preserves_current_draft() {
-            UiAction::CancelForm
-        } else if first_run {
-            UiAction::FirstRun(super::first_run::Action::Back)
-        } else if self.router.game_wizard() && self.shell.wizard.page.is_some() {
-            UiAction::ExitGameWizard
+    // A task owns this slot even when its current step has no leading control.
+    fn task_chrome_leading(
+        &self,
+        game: bool,
+        first_run: bool,
+        cx: &Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let language = self.language();
+        if game
+            && self.router.game_wizard()
+            && (self.game_wizard_has_step_back() || first_run && !self.pack_wizard_active())
+        {
+            let text = tr!(language, "common.back");
+            Some(
+                super::tooltip::trigger(
+                    self.chrome_icon_button(
+                        "task-back",
+                        UiAction::NavigationBack,
+                        super::design::Icon::ChevronLeft.render(16., self.palette.muted),
+                        text.clone(),
+                        cx,
+                    ),
+                    text,
+                    Block::language,
+                    cx,
+                )
+                .into_any_element(),
+            )
+        } else if game
+            || self
+                .shell
+                .auth
+                .as_ref()
+                .is_some_and(|auth| auth.can_go_back() || auth.reviewing_identity())
+        {
+            Some(div().into_any_element())
+        } else if self.shell.auth.is_some() {
+            let text = tr!(language, "chrome.close_setup");
+            Some(
+                super::tooltip::trigger(
+                    self.chrome_icon_button(
+                        "task-close",
+                        UiAction::AuthCancel,
+                        super::design::Icon::ChevronDown.render(16., self.palette.muted),
+                        text.clone(),
+                        cx,
+                    ),
+                    text,
+                    Block::language,
+                    cx,
+                )
+                .into_any_element(),
+            )
         } else {
-            UiAction::CancelForm
+            None
         }
     }
 
@@ -391,7 +518,7 @@ impl Block {
         cx: &Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         let first_run = self.setup_incomplete() && self.shell.first_run.enabled;
-        let task = self.wizard_task_active();
+        let game = self.page_spec().page == super::navigation::Page::GameWizard;
         let language = self.language();
         let title = if home {
             String::new()
@@ -440,24 +567,8 @@ impl Block {
                     }),
             )
             .child({
-                if task && !self.show_wizard_exit() {
-                    div().into_any_element()
-                } else if task {
-                    let action = self.wizard_exit_action(first_run);
-                    let text = tr!(language, "chrome.close_setup");
-                    super::tooltip::trigger(
-                        self.chrome_icon_button(
-                            "task-close",
-                            action,
-                            super::design::Icon::ChevronDown.render(16., self.palette.muted),
-                            text.clone(),
-                            cx,
-                        ),
-                        text,
-                        Block::language,
-                        cx,
-                    )
-                    .into_any_element()
+                if let Some(leading) = self.task_chrome_leading(game, first_run, cx) {
+                    leading
                 } else if first_run
                     && self.shell.first_run.stage == super::first_run::Stage::Overview
                 {
@@ -538,7 +649,7 @@ impl Block {
                             }
                         }),
                     )
-                    .child(div().truncate().text_sm().child(title)),
+                    .children((!game).then(|| div().truncate().text_sm().child(title.clone()))),
             )
             .children((!first_run).then(|| {
                 if home {
@@ -583,6 +694,15 @@ impl Block {
                 tr!(language, "chrome.close"),
                 cx,
             ))
+            .children(game.then(|| {
+                div()
+                    .absolute()
+                    .left(px(92.))
+                    .right(px(92.))
+                    .flex()
+                    .justify_center()
+                    .child(self.game_title(title, cx))
+            }))
     }
 
     pub(super) fn home(&self, window: &Window, cx: &Context<'_, Self>) -> impl IntoElement + use<> {

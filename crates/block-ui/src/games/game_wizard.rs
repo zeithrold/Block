@@ -2012,6 +2012,7 @@ impl Block {
             match self.shell.pack_import.phase {
                 modpack_import::Phase::Choose
                 | modpack_import::Phase::Inspecting
+                | modpack_import::Phase::Preview
                 | modpack_import::Phase::Review => 1,
                 modpack_import::Phase::Blocked
                     if self.shell.pack_import.operation_id.is_none()

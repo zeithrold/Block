@@ -110,9 +110,26 @@ impl Library {
         crate::modpack::PackInspection,
         crate::modpack::PackSelection,
     )> {
+        self.inspect_pack_cancellable(source, instance_id, &CancellationToken::new())
+    }
+
+    /// Inspect a fresh or previously staged offer until the caller cancels.
+    ///
+    /// # Errors
+    /// Returns cancellation or the same admission errors as [`Self::inspect_pack`].
+    pub fn inspect_pack_cancellable(
+        &self,
+        source: &Path,
+        instance_id: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<(
+        crate::modpack::PackInspection,
+        crate::modpack::PackSelection,
+    )> {
+        ensure!(!cancel.is_cancelled(), "pack import cancelled");
         let Some(instance_id) = instance_id else {
             return Ok((
-                crate::modpack::inspect(source)?,
+                crate::modpack::inspect_for_creation_cancellable(source, cancel)?,
                 crate::modpack::PackSelection::default(),
             ));
         };
@@ -127,7 +144,7 @@ impl Library {
             "instance has no managed pack"
         );
         let descriptor = crate::modpack::descriptor::load(&instance.resource_directory)?;
-        let inspection = descriptor.reinspect(source)?;
+        let inspection = descriptor.reinspect(source, cancel)?;
         let selection = crate::modpack::PackSelection {
             optional_files: descriptor
                 .files
@@ -175,6 +192,9 @@ impl Library {
             .clone()
             .context("pack Minecraft version is missing")?;
         let parent = &self.storage.library;
+        let source = crate::modpack::Admitted::new(source, inspected, cancel)?;
+        let expected = crate::modpack::descriptor::from_inspection(inspected, selection)?;
+        ensure!(!cancel.is_cancelled(), "pack import cancelled");
         std::fs::create_dir_all(parent)?;
         let _guard = PackImportGuard::acquire(parent, operation_id)?;
         let destination = parent.join(operation_id);
@@ -186,7 +206,6 @@ impl Library {
                 );
                 let existing = crate::modpack::descriptor::load(&destination)
                     .context("pack destination already exists; it was preserved")?;
-                let expected = crate::modpack::descriptor::from_inspection(inspected, selection)?;
                 ensure!(
                     existing == expected,
                     "pack destination belongs to a different import; it was preserved"
@@ -196,13 +215,7 @@ impl Library {
                 let stage = tempfile::Builder::new()
                     .prefix(".block-pack-instance-")
                     .tempdir_in(parent)?;
-                crate::modpack::descriptor::stage(
-                    source,
-                    inspected,
-                    selection,
-                    stage.path(),
-                    cancel,
-                )?;
+                crate::modpack::descriptor::stage(source, expected, stage.path(), cancel)?;
                 ensure!(!cancel.is_cancelled(), "pack import cancelled");
                 let stage = stage.keep();
                 match std::fs::symlink_metadata(&destination) {
@@ -238,8 +251,7 @@ impl Library {
         source: &Path,
         cancel: &CancellationToken,
     ) -> anyhow::Result<()> {
-        let resources = Arc::new(ResourceLease::exclusive(self.store.root())?);
-        let state = self.catalog.snapshot()?;
+        let state = self.catalog.published_snapshot()?;
         let instance = state
             .instances
             .iter()
@@ -250,6 +262,10 @@ impl Library {
             "instance has no managed pack"
         );
         let attachment = instance.pack.as_ref().context("instance has no pack")?;
+        let descriptor = crate::modpack::descriptor::load(&instance.resource_directory)?;
+        let inspection = descriptor.reinspect(source, cancel)?;
+        ensure!(!cancel.is_cancelled(), "pack import cancelled");
+        let resources = Arc::new(ResourceLease::exclusive(self.store.root())?);
         let mut target = instance
             .targets
             .iter()
@@ -259,7 +275,6 @@ impl Library {
         target.status = InstallStatus::Installing;
         self.catalog.set_target(instance_id, &target)?;
         let result = async {
-            let descriptor = crate::modpack::descriptor::load(&instance.resource_directory)?;
             ensure!(
                 !descriptor.has_missing_selected(),
                 "pack files cannot be verified from their CurseForge IDs"
@@ -275,7 +290,6 @@ impl Library {
                     ),
                 "pack target does not match its declared loader"
             );
-            let inspection = descriptor.reinspect(source)?;
             crate::modpack::prepare::prepare(
                 &self.store,
                 instance,

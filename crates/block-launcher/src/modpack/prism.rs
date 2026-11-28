@@ -61,6 +61,7 @@ pub(super) fn parse(pack: &[u8], cfg: &[u8], game_root: &str) -> anyhow::Result<
     );
     let (minecraft_version, loader) = components(&document.components)?;
     Ok(PackInspection {
+        candidate: None,
         format: PackFormat::Prism,
         plain_source_name: None,
         name: instance_name(cfg)?,

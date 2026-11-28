@@ -14,7 +14,8 @@ mod filtering;
 mod metadata;
 mod profiles;
 pub(crate) use classification::{
-    detect_loader, is_known_main_class, looks_like_minecraft_version, minecraft_version_from_id,
+    declared_loaders, detect_loader, is_known_main_class, looks_like_minecraft_version,
+    main_class_loaders, minecraft_version_from_id,
 };
 pub use directory_review::inspect_directory;
 pub use discovery::discover;

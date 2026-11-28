@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::LoaderKind;
 
 mod archive;
+pub mod batch;
+mod candidates;
+pub use candidates::{CandidateKey, CandidateTarget, FreshPackReview, PlainCandidate};
 mod curseforge;
 pub(crate) mod descriptor;
 pub(crate) mod initialize;
@@ -16,8 +19,12 @@ pub(crate) mod prepare;
 mod prism;
 mod review;
 
+pub(crate) use archive::Admitted;
 use archive::validate_pack_path;
-pub use archive::{extract_overrides, inspect, inspect_with_review};
+pub use archive::{
+    extract_overrides, inspect, inspect_for_creation, inspect_for_creation_cancellable,
+    inspect_fresh_cancellable, inspect_routes, inspect_routes_cancellable, inspect_with_review,
+};
 pub use review::{
     ImportReview, ImportReviewSource, ImportReviewStatus, OverlayFile, PublicationIdentity,
     ResourceCounts, ReviewDependency, ReviewDependencyId, ReviewFact, Sha256Digest,
@@ -44,6 +51,7 @@ pub enum TargetEvidence {
 /// Inspection is transient: download URLs must not be serialized or logged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackInspection {
+    candidate: Option<CandidateKey>,
     pub format: PackFormat,
     pub name: String,
     pub version: Option<String>,
@@ -58,6 +66,13 @@ pub struct PackInspection {
     content: PackContent,
     content_entries: Vec<ContentEntry>,
     archive_prefix: String,
+}
+
+/// Transient result of reviewing one fresh offer, without creating an instance.
+#[derive(Debug)]
+pub enum FreshInspection {
+    Ordinary(Box<PackInspection>),
+    Versions(batch::Plans),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -123,6 +138,13 @@ pub struct PackSelection {
 }
 
 impl PackInspection {
+    fn require_ordinary(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.candidate.is_none(),
+            "version candidate requires a candidate-aware writer"
+        );
+        Ok(())
+    }
     fn source_name(&self) -> anyhow::Result<&str> {
         if let Some(original) = &self.plain_source_name {
             anyhow::ensure!(
@@ -178,6 +200,11 @@ impl PackInspection {
     ) -> anyhow::Result<()> {
         use anyhow::ensure;
         ensure!(self.format == PackFormat::Plain, "pack target is fixed");
+        ensure!(
+            self.candidate.is_none()
+                || !matches!(self.target_evidence, TargetEvidence::Detected { .. }),
+            "the reviewed version has a fixed target"
+        );
         ensure!(
             !minecraft_version.trim().is_empty()
                 && minecraft_version.len() <= 80

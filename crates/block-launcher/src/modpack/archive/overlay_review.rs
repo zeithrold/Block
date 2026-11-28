@@ -1,12 +1,11 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::File,
-    io::Read as _,
+    io::{Read, Seek},
     path::PathBuf,
 };
 
 use anyhow::ensure;
-use sha2::{Digest as _, Sha256};
+use tokio_util::sync::CancellationToken;
 use zip::ZipArchive;
 
 use super::{Entry, projection, relative_path};
@@ -21,9 +20,10 @@ const MAX_FILE_HASH_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TOTAL_HASH_BYTES: u64 = 256 * 1024 * 1024;
 
 pub(super) fn content_entries(
-    archive: &mut ZipArchive<File>,
+    archive: &mut ZipArchive<impl Read + Seek>,
     entries: &[Entry],
     inspection: &PackInspection,
+    cancel: &CancellationToken,
 ) -> anyhow::Result<Vec<ContentEntry>> {
     let mut permitted: Vec<_> =
         projection(entries, &inspection.content, &inspection.archive_prefix)
@@ -34,10 +34,11 @@ pub(super) fn content_entries(
     let mut result = Vec::new();
     let mut budget = MAX_TOTAL_HASH_BYTES;
     for entry in permitted {
+        super::check_cancel(cancel)?;
         let sha256 = if entry.directory {
             None
         } else {
-            hash(archive, entry, &mut budget)?
+            hash(archive, entry, &mut budget, cancel)?
         };
         result.push(ContentEntry {
             path: entry.path.clone(),
@@ -69,31 +70,22 @@ pub(super) fn content_entries(
 }
 
 fn hash(
-    archive: &mut ZipArchive<File>,
+    archive: &mut ZipArchive<impl Read + Seek>,
     entry: &Entry,
     budget: &mut u64,
+    cancel: &CancellationToken,
 ) -> anyhow::Result<Option<Sha256Digest>> {
     if entry.size > MAX_FILE_HASH_BYTES || entry.size > *budget {
         return Ok(None);
     }
-    let mut input = archive.by_index(entry.index)?.take(entry.size + 1);
-    let mut digest = Sha256::new();
-    let mut read = 0;
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let count = input.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        read += u64::try_from(count)?;
-        digest.update(&buffer[..count]);
-    }
+    let input = archive.by_index(entry.index)?.take(entry.size + 1);
+    let (read, digest) = super::intake::hash_copy(input, std::io::sink(), cancel)?;
     ensure!(
         read == entry.size,
         "pack overlay size does not match its declaration"
     );
     *budget -= read;
-    Ok(Some(Sha256Digest(digest.finalize().into())))
+    Ok(Some(Sha256Digest(digest)))
 }
 
 pub(super) fn review(

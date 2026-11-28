@@ -29,6 +29,7 @@ use block_launcher::{
     crash::{CrashReport, ExitOutcome},
     executor::{ExecutionEvent, Executor},
     library::Library,
+    modpack::{FreshInspection, PackInspection, PackSelection, batch::Plans, inspect_fresh_cancellable},
     plan::compile,
     recipe::LaunchRecipe,
     resolver::{ResolveContext, resolve},
@@ -53,13 +54,19 @@ pub(super) struct InstanceDraftValues {
 }
 
 #[derive(Debug)]
+pub(super) enum PackReview {
+    Ordinary(Box<PackInspection>, PackSelection),
+    Versions(Plans),
+}
+
+#[derive(Debug)]
 pub(super) struct PackInstallRequest {
     pub request: uuid::Uuid,
     pub instance_id: String,
     pub instance_name: String,
     pub source: PathBuf,
-    pub inspection: block_launcher::modpack::PackInspection,
-    pub selection: block_launcher::modpack::PackSelection,
+    pub inspection: PackInspection,
+    pub selection: PackSelection,
     pub defaults: GameDefaults,
     pub cancel: CancellationToken,
 }
@@ -132,13 +139,7 @@ pub(crate) enum Message {
     PackInspected {
         request: uuid::Uuid,
         source: PathBuf,
-        result: Result<
-            (
-                block_launcher::modpack::PackInspection,
-                block_launcher::modpack::PackSelection,
-            ),
-            String,
-        >,
+        result: Result<PackReview, String>,
     },
     PackCreated {
         request: uuid::Uuid,
@@ -385,14 +386,23 @@ impl Engine {
         request: uuid::Uuid,
         source: PathBuf,
         instance: Option<String>,
+        cancel: CancellationToken,
     ) {
         let root = self.root.clone();
         let sender = self.sender.unscoped();
         self.runtime.spawn(async move {
             let selected = source.clone();
             let result = tokio::task::spawn_blocking(move || {
+                ensure!(!cancel.is_cancelled(), "pack import cancelled");
+                let Some(instance) = instance else {
+                    return Ok(match inspect_fresh_cancellable(&selected, &cancel)? {
+                        FreshInspection::Ordinary(pack) => PackReview::Ordinary(pack, PackSelection::default()),
+                        FreshInspection::Versions(plans) => PackReview::Versions(plans),
+                    });
+                };
                 let library = Library::new(root, Arc::new(|_| {}), Arc::new(|_| {}))?;
-                library.inspect_pack(&selected, instance.as_deref())
+                let (pack, selection) = library.inspect_pack_cancellable(&selected, Some(&instance), &cancel)?;
+                Ok::<_, anyhow::Error>(PackReview::Ordinary(Box::new(pack), selection))
             })
             .await
             .map_err(|error| format!("Pack inspection failed: {error}"))

@@ -44,6 +44,7 @@ pub(super) fn parse(bytes: &[u8]) -> anyhow::Result<PackInspection> {
     let (minecraft_version, loader) = dependencies(&index)?;
     let files = files(&index)?;
     Ok(PackInspection {
+        candidate: None,
         format: PackFormat::Modrinth,
         plain_source_name: None,
         name,

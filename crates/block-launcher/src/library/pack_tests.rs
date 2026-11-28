@@ -1083,16 +1083,17 @@ fn create_plain_uses_only_permitted_mod_evidence() -> anyhow::Result<()> {
         let parent = temporary.path().join(case);
         fs::create_dir(&parent)?;
         let source = parent.join("reviewed.zip");
-        let mut entries = vec![
-            (
-                "versions/1.20.1/1.20.1.json",
-                br#"{"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#.to_vec(),
-            ),
-            ("options.txt", b"settings".to_vec()),
-        ];
+        let mut entries = vec![("options.txt", b"settings".to_vec())];
         if let Some(extra) = extra {
             entries.push((extra, b"inert".to_vec()));
         }
+        let ordinary = parent.join("ordinary/reviewed.zip");
+        fs::create_dir(parent.join("ordinary"))?;
+        write_archive(&ordinary, entries.clone())?;
+        entries.push((
+            "versions/1.20.1/1.20.1.json",
+            br#"{"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#.to_vec(),
+        ));
         write_archive(&source, entries)?;
         let bytes = fs::read(&source)?;
         let (offer, review) = modpack::inspect_with_review(&source)?;
@@ -1136,19 +1137,39 @@ fn create_plain_uses_only_permitted_mod_evidence() -> anyhow::Result<()> {
                     ImportReviewStatus::Ready
                 )
             );
-            if let Some(expected) = &baseline {
-                assert_eq!(&review.overlays, expected);
-            } else {
-                baseline = Some(review.overlays);
-            }
+            assert_eq!(
+                &review.overlays,
+                baseline.get_or_insert_with(|| review.overlays.clone())
+            );
             assert_eq!(fs::read_dir(&direct)?.count(), 1);
-            let instance = create()?;
-            assert_eq!(create()?.id, id);
+            assert!(
+                create()
+                    .err()
+                    .context("schema 1 lost version identity")?
+                    .to_string()
+                    .contains("candidate-aware writer")
+            );
+            // Schema 1 can still publish the same permitted content as an
+            // ordinary no-tree pack with an explicitly chosen target.
+            let mut manual = modpack::inspect_for_creation(&ordinary)?;
+            manual.select_target("1.20.1".into(), None)?;
+            let publish = || {
+                library.create_pack(
+                    &id,
+                    &ordinary,
+                    &manual,
+                    &selection,
+                    configuration(case),
+                    &cancel,
+                )
+            };
+            let instance = publish()?;
+            assert_eq!(publish()?.id, id);
             let staged = instance.resource_directory.join(".block-pack/overrides");
             assert_eq!(fs::read_dir(&staged)?.count(), 1);
             assert_eq!(fs::read(staged.join("options.txt"))?, b"settings");
             let reopened = library_at(temporary.path())?;
-            let (same, choices) = reopened.inspect_pack(&source, Some(&id))?;
+            let (same, choices) = reopened.inspect_pack(&ordinary, Some(&id))?;
             assert_eq!(same.name, "reviewed");
             assert_eq!(same.minecraft_version.as_deref(), Some("1.20.1"));
             assert_eq!(choices, selection);
@@ -1278,6 +1299,69 @@ async fn legacy_plain_retry_uses_original_staged_bytes_only() -> anyhow::Result<
     assert!(error.to_string().contains("does not match this pack"));
     assert_eq!(fs::read(baseline)?, b"dummy");
     assert_eq!(fs::read(descriptor_path)?, descriptor);
+    Ok(())
+}
+
+#[tokio::test]
+async fn changed_version_source_is_rejected_before_creation_or_install_effects()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let library = library_at(temp.path())?;
+    let path = temp.path().join("Garden.zip");
+    let profile = "versions/1.20.1/1.20.1.json";
+    let json = br#"{"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#;
+    write_archive(&path, vec![("options.txt", b"settings".to_vec())])?;
+    let mut inspection = modpack::inspect(&path)?;
+    inspection.select_target("1.20.1".into(), None)?;
+    let cancel = CancellationToken::new();
+    let create = |id: &str| {
+        library.create_pack(
+            id,
+            &path,
+            &inspection,
+            &PackSelection::default(),
+            configuration("Garden"),
+            &cancel,
+        )
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    let instance = create(&id)?;
+    let published = fs::read(instance.resource_directory.join(".block-pack/pack.json"))?;
+    let config = library.catalog().root().join(crate::config::FILE);
+    let catalog = fs::read(&config)?;
+    let lock = library.store.root().join("resources.lock");
+    assert!(!lock.exists());
+    let new_id = uuid::Uuid::new_v4().to_string();
+    for records in [
+        vec![(profile, json.to_vec())],
+        vec![
+            (profile, json.to_vec()),
+            (
+                "versions/a/a.json",
+                br#"{"id":"a","inheritsFrom":"1.20.1"}"#.to_vec(),
+            ),
+        ],
+        vec![(profile, br#"{"id":"other"}"#.to_vec())],
+    ] {
+        write_archive(&path, records)?;
+        assert!(create(&new_id).is_err());
+        assert!(create(&id).is_err());
+        assert!(library.install_pack(&id, &path, &cancel).await.is_err());
+        assert!(!lock.exists());
+        assert!(!library.storage.library.join(&new_id).exists());
+        assert!(
+            !library
+                .storage
+                .library
+                .join(format!(".block-pack-{new_id}.lock"))
+                .exists()
+        );
+        assert_eq!(fs::read(&config)?, catalog);
+        assert_eq!(
+            fs::read(instance.resource_directory.join(".block-pack/pack.json"))?,
+            published
+        );
+    }
     Ok(())
 }
 

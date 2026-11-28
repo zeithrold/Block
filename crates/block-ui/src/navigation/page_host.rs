@@ -69,6 +69,7 @@ impl Block {
             }
             LayoutKind::Wizard => match spec.page {
                 Page::Authentication => self.render_auth_wizard(window, cx).into_any_element(),
+                Page::GameWizard if spec.setup_game_choice() => self.first_run_page(window, cx),
                 Page::GameWizard => match &self.form {
                     Some(Form::Instance(form)) => {
                         self.render_game_wizard(form, window, cx).into_any_element()

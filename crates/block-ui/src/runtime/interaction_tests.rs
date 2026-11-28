@@ -1,5 +1,6 @@
 //! Product drafts and late asynchronous results remain independent of window presentation.
 use super::{Block, Tab, UiAction, engine::Message};
+use anyhow::Context as _;
 use gpui::{Focusable as _, px, size};
 
 #[gpui::test]
@@ -239,6 +240,86 @@ fn games_route_during_setup_keeps_the_setup_page_with_a_status(cx: &mut gpui::Te
         crate::test_support::control_bounds(cx, "game-wizard").is_some(),
         "setup must render a meaningful page after the blocked Games route"
     );
+}
+
+#[gpui::test]
+fn clean_setup_save_vetoes_close_and_quit_until_committed(cx: &mut gpui::TestAppContext) {
+    let result = (|| -> anyhow::Result<()> {
+        let root = tempfile::tempdir().context("isolated launcher root")?;
+        crate::setup_storage::save_game_parent(root.path(), &root.path().join("games"))
+            .context("isolated game library")?;
+        let (engine, mut results) =
+            crate::Engine::with_root(root.path().into()).context("engine")?;
+        let (view, cx) = crate::test_support::window(cx, |window, cx| {
+            let mut view = super::tests::test_view(window, cx);
+            view.version_catalog[0].id = "26.3".into();
+            view.versions = vec!["26.3".into()];
+            view.engine = Some(engine);
+            view.begin_first_run(cx);
+            view.handle(
+                UiAction::FirstRun(crate::first_run::Action::Recommended),
+                window,
+                cx,
+            );
+            view
+        });
+        let cancel = view.update_in(cx, |view, window, cx| {
+            assert!(!view.game_wizard_changed(cx));
+            view.handle(UiAction::SaveInstance, window, cx);
+            assert!(view.busy && view.pending_creation.is_some());
+            let cancel = view.cancel.clone();
+            assert_eq!(
+                (
+                    view.allow_native_window_close(window, cx),
+                    view.allow_application_quit(window, cx)
+                ),
+                (false, false)
+            );
+            view.handle(UiAction::CloseWindow, window, cx);
+            view.handle(UiAction::QuitApplication, window, cx);
+            assert!(view.router.game_wizard() && !view.shell.surfaces.is_open());
+            assert!(!cancel.is_cancelled());
+            cancel
+        });
+        // Deliver the real engine results only after both lifecycle callbacks and
+        // the equivalent dispatched commands have observed the pending save.
+        let (sender, inbox) = tokio::sync::mpsc::channel(1);
+        view.update(cx, |view, _| view.messages = Some(inbox));
+        tokio::runtime::Runtime::new()
+            .context("runtime")?
+            .block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    while view.read_with(cx, |view, _| view.busy) {
+                        let result = results.recv().await.context("engine result")?;
+                        sender.try_send(result).context("drained UI inbox")?;
+                        view.update(cx, Block::poll);
+                    }
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await
+                .context("setup Save must settle")?
+            })?;
+        let snapshot = block_launcher::catalog::Catalog::open(root.path())
+            .and_then(|catalog| catalog.snapshot())
+            .context("reopened catalog")?;
+        assert_eq!(snapshot.instances.len(), 1);
+        let saved = &snapshot.instances[0];
+        assert_eq!(saved.minecraft_version, "26.3");
+        view.update_in(cx, |view, window, cx| {
+            assert_eq!(view.selected_instance.as_ref(), Some(&saved.id));
+            assert_eq!(
+                view.shell.first_run.stage,
+                crate::first_run::Stage::Overview
+            );
+            assert!(view.form.is_none() && view.pending_creation.is_none());
+            assert!(!cancel.is_cancelled());
+            assert!(view.allow_native_window_close(window, cx));
+            assert!(view.allow_application_quit(window, cx));
+            assert!(!view.shell.surfaces.is_open());
+        });
+        Ok(())
+    })();
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[gpui::test]

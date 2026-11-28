@@ -1,5 +1,6 @@
 //! Pane boundaries and input behavior for the user's navigation-motion rules.
 use crate::{Tab, UiAction};
+use anyhow::Context as _;
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use std::{rc::Rc, time::Duration};
 
@@ -7,6 +8,77 @@ fn frame(cx: &mut VisualTestContext, ms: u64) {
     cx.executor().advance_clock(Duration::from_millis(ms));
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn setup_choice_shares_game_title_and_keyboard_exit_retains_the_draft(cx: &mut TestAppContext) {
+    let result = (|| -> anyhow::Result<()> {
+        let _system = crate::platform::test_system_motion(false);
+        let (view, cx) = crate::test_support::window(cx, |window, cx| {
+            let mut view = crate::tests::test_view(window, cx);
+            view.begin_first_run(cx);
+            view
+        });
+        cx.simulate_resize(size(px(360.), px(720.)));
+        let click = |cx: &mut VisualTestContext, id| -> anyhow::Result<()> {
+            frame(cx, 500);
+            let bounds = crate::test_support::control_bounds(cx, id)
+                .with_context(|| format!("missing live control: {id}"))?;
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            Ok(())
+        };
+        click(cx, "setup-game")?;
+        assert!(view.read_with(cx, |view, _| view.page_spec().setup_game_choice()));
+        click(cx, "setup-custom")?;
+        let draft = view.read_with(cx, |view, _| match &view.form {
+            Some(crate::Form::Instance(form)) => Ok(form.name.entity_id()),
+            _ => anyhow::bail!("Custom needs a game draft"),
+        })?;
+        click(cx, "task-back")?;
+        assert!(view.read_with(cx, |view, _| view.page_spec().setup_game_choice()));
+        frame(cx, 500);
+        let title = cx.debug_bounds("game-title-label").context("title text")?;
+        assert_eq!(title.center().x, px(180.));
+        cx.simulate_mouse_move(title.center(), None, gpui::Modifiers::none());
+        frame(cx, 150);
+        let underline = cx
+            .debug_bounds("game-title-underline")
+            .context("underline")?
+            .size
+            .width;
+        assert!(underline > px(0.) && underline < title.size.width);
+        frame(cx, 500);
+        assert_eq!(
+            cx.debug_bounds("game-title-underline")
+                .context("underline")?
+                .size
+                .width,
+            title.size.width
+        );
+        for _ in 0..24 {
+            if cx.update(|window, _| {
+                gpui_base::test_support::find(window, &[], &"task-close".into())
+                    .and_then(|node| node.focused())
+                    == Some(true)
+            }) {
+                break;
+            }
+            crate::test_support::press(cx, "tab");
+            cx.run_until_parked();
+        }
+        assert!(cx.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &"task-close".into())
+                .and_then(|node| node.focused())
+                == Some(true)
+        }));
+        crate::test_support::press(cx, "enter");
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.shell.first_run.stage == crate::first_run::Stage::Overview
+        && matches!(&view.form, Some(crate::Form::Instance(form)) if form.name.entity_id() == draft)));
+        Ok(())
+    })();
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[gpui::test]

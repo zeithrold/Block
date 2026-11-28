@@ -1,50 +1,57 @@
 use super::{DetectedLoader, LoaderKind};
 
 pub(crate) fn is_known_main_class(main_class: &str) -> bool {
-    matches!(
-        main_class,
-        "net.minecraft.client.main.Main"
-            | "net.minecraft.client.Minecraft"
-            | "net.minecraft.launchwrapper.Launch"
-            | "net.fabricmc.loader.impl.launch.knot.KnotClient"
-            | "net.fabricmc.loader.launch.knot.KnotClient"
-            | "org.quiltmc.loader.impl.launch.knot.KnotClient"
-            | "cpw.mods.modlauncher.Launcher"
-            | "cpw.mods.bootstraplauncher.BootstrapLauncher"
-    )
+    !main_class_loaders(main_class).is_empty()
+}
+
+pub(crate) fn main_class_loaders(main: &str) -> &'static [LoaderKind] {
+    match main {
+        "net.minecraft.client.main.Main" | "net.minecraft.client.Minecraft" => {
+            &[LoaderKind::Vanilla]
+        }
+        "net.minecraft.launchwrapper.Launch" => &[LoaderKind::Forge],
+        "net.fabricmc.loader.impl.launch.knot.KnotClient"
+        | "net.fabricmc.loader.launch.knot.KnotClient" => &[LoaderKind::Fabric],
+        "org.quiltmc.loader.impl.launch.knot.KnotClient" => &[LoaderKind::Quilt],
+        "cpw.mods.modlauncher.Launcher" | "cpw.mods.bootstraplauncher.BootstrapLauncher" => {
+            &[LoaderKind::Forge, LoaderKind::NeoForge]
+        }
+        _ => &[],
+    }
+}
+
+/// Declarations with a supplied build. An empty version field is still a
+/// declaration; an entry point never contributes an item to this iterator.
+pub(crate) fn declared_loaders<'a>(
+    json: &'a serde_json::Value,
+    id: &str,
+) -> impl Iterator<Item = (LoaderKind, String)> + use<'a> {
+    let (from_id, _) = classify_version(id);
+    let libraries = json.get("libraries").and_then(serde_json::Value::as_array);
+    let coordinates = [
+        (LoaderKind::NeoForge, "net.neoforged", "neoforge"),
+        (LoaderKind::Forge, "net.minecraftforge", "forge"),
+        (LoaderKind::Fabric, "net.fabricmc", "fabric-loader"),
+        (LoaderKind::Quilt, "org.quiltmc", "quilt-loader"),
+    ]
+    .into_iter()
+    .flat_map(move |(kind, group, artifact)| {
+        libraries.into_iter().flatten().filter_map(move |library| {
+            let (g, a, version) = split_maven_coordinate(library.get("name")?.as_str()?)?;
+            (g == group && a == artifact).then(|| (kind, version.to_owned()))
+        })
+    });
+    from_id
+        .version
+        .map(|build| (from_id.kind, build))
+        .into_iter()
+        .chain(coordinates)
 }
 
 pub(crate) fn detect_loader(json: &serde_json::Value, id: &str) -> Option<DetectedLoader> {
-    let (from_id, _) = classify_version(id);
-    if from_id.kind != LoaderKind::Vanilla {
-        return Some(from_id);
-    }
-    let libraries = json.get("libraries").and_then(serde_json::Value::as_array);
-    let coordinate = |expected_group: &str, expected_artifact: &str| {
-        libraries?.iter().find_map(|library| {
-            let name = library.get("name")?.as_str()?;
-            let (group, artifact, version) = split_maven_coordinate(name)?;
-            (group == expected_group && artifact == expected_artifact).then(|| version.to_owned())
-        })
-    };
-    if let Some(version) = coordinate("net.neoforged", "neoforge") {
+    if let Some((kind, version)) = declared_loaders(json, id).next() {
         Some(DetectedLoader {
-            kind: LoaderKind::NeoForge,
-            version: Some(version),
-        })
-    } else if let Some(version) = coordinate("net.minecraftforge", "forge") {
-        Some(DetectedLoader {
-            kind: LoaderKind::Forge,
-            version: Some(version),
-        })
-    } else if let Some(version) = coordinate("net.fabricmc", "fabric-loader") {
-        Some(DetectedLoader {
-            kind: LoaderKind::Fabric,
-            version: Some(version),
-        })
-    } else if let Some(version) = coordinate("org.quiltmc", "quilt-loader") {
-        Some(DetectedLoader {
-            kind: LoaderKind::Quilt,
+            kind,
             version: Some(version),
         })
     } else {

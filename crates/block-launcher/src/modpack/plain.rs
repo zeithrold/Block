@@ -8,7 +8,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::File,
+    io::{Read, Seek},
 };
 
 use anyhow::{bail, ensure};
@@ -44,16 +44,34 @@ const LAUNCHWRAPPER: &str = "net.minecraft.launchwrapper.Launch";
 /// Rejects an unusable name, a missing game root, several possible game roots,
 /// and metadata that cannot be read within the archive owner's bounds.
 pub(super) fn parse(
-    archive: &mut ZipArchive<File>,
+    archive: &mut ZipArchive<impl Read + Seek>,
     entries: &[Entry],
     offer: &archive::Offer<'_>,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<PackInspection> {
-    let source_name = offer.name;
+    let root = game_root(entries, offer.legacy_root)?;
+    let mut inspection = base_inspection(entries, root, offer.name)?;
+    let target = resolve_target(
+        archive,
+        launch_metadata(entries, root),
+        inspection.has_mods,
+        cancel,
+    )?;
+    inspection.minecraft_version = target.minecraft_version;
+    inspection.loader = target.loader;
+    inspection.target_evidence = target.evidence;
+    Ok(inspection)
+}
+
+pub(super) fn base_inspection(
+    entries: &[Entry],
+    root: &str,
+    source_name: &str,
+) -> anyhow::Result<PackInspection> {
     ensure!(
         !source_name.trim().is_empty() && !source_name.chars().any(char::is_control),
         "pack has no usable name"
     );
-    let root = game_root(entries, offer.legacy_root)?;
     let content = PackContent::Plain {
         root: root.to_owned(),
     };
@@ -66,15 +84,15 @@ pub(super) fn parse(
                     ComponentKey::new(category).category() == Some(GameCategory::Mods)
                 })
     });
-    let target = resolve_target(archive, launch_metadata(entries, root), has_mods)?;
     Ok(PackInspection {
         format: PackFormat::Plain,
         name: source_name.to_owned(),
         plain_source_name: Some(source_name.to_owned()),
         version: None,
-        minecraft_version: target.minecraft_version,
-        loader: target.loader,
-        target_evidence: target.evidence,
+        minecraft_version: None,
+        loader: None,
+        target_evidence: TargetEvidence::NeedsSelection,
+        candidate: None,
         has_mods,
         files: Vec::new(),
         missing_files: Vec::new(),
@@ -90,7 +108,10 @@ pub(super) fn parse(
 /// wrapper around either are candidates. A prefix only counts through its own
 /// direct children, so a named root is never credited for containing one, and
 /// arbitrary nesting never becomes a game root.
-fn game_root<'a>(entries: &'a [Entry], legacy_root: Option<&str>) -> anyhow::Result<&'a str> {
+pub(super) fn game_root<'a>(
+    entries: &'a [Entry],
+    legacy_root: Option<&str>,
+) -> anyhow::Result<&'a str> {
     let mut roots = BTreeMap::new();
     for entry in entries {
         let mut candidates = [Some(""), None, None];
@@ -157,12 +178,16 @@ fn marker_child(relative: &str, directory: bool) -> bool {
     if descendant || directory {
         content_directory(&key)
     } else {
-        CONTENT_FILES.contains(&key.as_str())
+        direct_game_file(&key)
     }
 }
 
+pub(super) fn direct_game_file(key: &ComponentKey) -> bool {
+    CONTENT_FILES.contains(&key.as_str())
+}
+
 /// The `versions/<id>/<id>.json` profiles inside the selected game root.
-fn launch_metadata<'a>(entries: &'a [Entry], root: &str) -> Vec<&'a Entry> {
+pub(super) fn launch_metadata<'a>(entries: &'a [Entry], root: &str) -> Vec<&'a Entry> {
     let mut profiles: Vec<&Entry> = entries
         .iter()
         .filter(|entry| is_profile(entry, root))
@@ -173,7 +198,7 @@ fn launch_metadata<'a>(entries: &'a [Entry], root: &str) -> Vec<&'a Entry> {
 }
 
 /// A profile whose directory and file names agree, as launchers write it.
-fn is_profile(entry: &Entry, root: &str) -> bool {
+pub(super) fn is_profile(entry: &Entry, root: &str) -> bool {
     if entry.directory {
         return false;
     }
@@ -202,12 +227,14 @@ struct Target {
 /// target Block cannot pin, leave the choice to the user; a version survives as
 /// a hint only when every profile that identified one agrees.
 fn resolve_target(
-    archive: &mut ZipArchive<File>,
+    archive: &mut ZipArchive<impl Read + Seek>,
     metadata: Vec<&Entry>,
     has_mods: bool,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<Target> {
     let mut profiles = Vec::new();
     for entry in metadata {
+        archive::check_cancel(cancel)?;
         profiles.push(read_profile(
             &entry.path,
             &archive::metadata(archive, entry)?,
@@ -389,7 +416,7 @@ fn read_profile(source: &str, bytes: &[u8]) -> anyhow::Result<Profile> {
 }
 
 /// The catalog loader for a detected loader.
-fn catalog_kind(kind: game_import::LoaderKind) -> LoaderKind {
+pub(super) fn catalog_kind(kind: game_import::LoaderKind) -> LoaderKind {
     match kind {
         game_import::LoaderKind::Vanilla => LoaderKind::Vanilla,
         game_import::LoaderKind::Fabric => LoaderKind::Fabric,
@@ -401,7 +428,7 @@ fn catalog_kind(kind: game_import::LoaderKind) -> LoaderKind {
 
 /// Block stores Forge builds as `<minecraft>-<loader>`, and NeoForge 1.20.1
 /// still ships from the Forge artifact, so it uses the same form.
-fn loader_version(kind: &LoaderKind, minecraft: &str, version: &str) -> String {
+pub(super) fn loader_version(kind: &LoaderKind, minecraft: &str, version: &str) -> String {
     let game_prefixed = match kind {
         LoaderKind::Forge => true,
         LoaderKind::NeoForge => minecraft == "1.20.1",
@@ -418,7 +445,11 @@ fn loader_version(kind: &LoaderKind, minecraft: &str, version: &str) -> String {
 }
 
 /// Validate the exact build against the same catalogs a chosen target uses.
-fn validate_build(kind: &LoaderKind, minecraft: &str, version: &str) -> anyhow::Result<()> {
+pub(super) fn validate_build(
+    kind: &LoaderKind,
+    minecraft: &str,
+    version: &str,
+) -> anyhow::Result<()> {
     match kind {
         LoaderKind::Vanilla => bail!("Vanilla has no loader build"),
         LoaderKind::Forge => crate::install::forge::validate_version(minecraft, version),
@@ -429,6 +460,7 @@ fn validate_build(kind: &LoaderKind, minecraft: &str, version: &str) -> anyhow::
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
     use std::io::Write as _;
 
     use zip::{ZipWriter, write::SimpleFileOptions};
@@ -473,6 +505,7 @@ mod tests {
                 mrpack_extension: false,
                 legacy_root: None,
             },
+            &Default::default(),
         )
     }
 

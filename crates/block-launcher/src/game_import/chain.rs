@@ -11,8 +11,8 @@ use sha1::{Digest as _, Sha1};
 use sha2::Sha256;
 
 pub(crate) const DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
-const CHAIN_BYTES: usize = 32 * 1024 * 1024;
-const DOCUMENTS: usize = 16;
+pub(crate) const CHAIN_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const DOCUMENTS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChainReason {
@@ -33,7 +33,7 @@ pub enum ChainReason {
     MissingReview,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChainError {
     pub version: String,
     pub reason: ChainReason,
@@ -144,7 +144,20 @@ fn document(path: PathBuf, id: &str, remaining: usize) -> Result<Document, Chain
     {
         return Err(ChainReason::Changed);
     }
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| ChainReason::InvalidDocument)?;
+    Ok(Document {
+        identity: Identity {
+            id: id.into(),
+            sha256: Sha256::digest(&bytes).into(),
+        },
+        sha1: Sha1::digest(&bytes),
+        size: stat.len(),
+        path,
+        value: parse_document(&bytes, id)?,
+    })
+}
+
+pub(crate) fn parse_document(bytes: &[u8], id: &str) -> Result<Value, ChainReason> {
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| ChainReason::InvalidDocument)?;
     if !value.is_object()
         || ["mainClass", "type", "jar"]
             .iter()
@@ -168,44 +181,53 @@ fn document(path: PathBuf, id: &str, remaining: usize) -> Result<Document, Chain
     {
         return Err(ChainReason::InvalidParent);
     }
-    Ok(Document {
-        identity: Identity {
-            id: id.into(),
-            sha256: Sha256::digest(&bytes).into(),
-        },
-        sha1: Sha1::digest(&bytes),
-        size: stat.len(),
-        path,
-        value,
-    })
+    Ok(value)
 }
 
 pub(crate) fn read_chain(root: &Path, selected: &str) -> Result<Vec<Document>, ChainError> {
-    let mut docs = Vec::<Document>::new();
+    walk(selected, |id, remaining| {
+        let doc = document(manifest_path(root, id), id, remaining)?;
+        let parent = doc
+            .value
+            .get("inheritsFrom")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok((doc.size, parent, doc))
+    })
+}
+
+pub(crate) fn walk<T>(
+    selected: &str,
+    mut read: impl FnMut(&str, usize) -> Result<(u64, Option<String>, T), ChainReason>,
+) -> Result<Vec<T>, ChainError> {
+    let mut docs = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     let mut remaining = CHAIN_BYTES;
-    let mut current = selected;
+    let mut current = selected.to_owned();
     loop {
         let fail = |reason| ChainError {
-            version: current.into(),
+            version: current.clone(),
             reason,
         };
-        if !super::metadata::safe_version_id(current) {
+        if !super::metadata::safe_version_id(&current) {
             return Err(fail(ChainReason::InvalidId));
         }
-        if docs.iter().any(|d| d.id() == current) {
+        if !seen.insert(current.clone()) {
             return Err(fail(ChainReason::Cycle));
         }
         if docs.len() == DOCUMENTS {
             return Err(fail(ChainReason::Depth));
         }
-        let doc = document(manifest_path(root, current), current, remaining).map_err(fail)?;
-        remaining -= usize::try_from(doc.size).map_err(|_| fail(ChainReason::DocumentSize))?;
+        let (size, parent, doc) = read(&current, remaining).map_err(fail)?;
+        let size = usize::try_from(size).map_err(|_| fail(ChainReason::DocumentSize))?;
+        if size > DOCUMENT_BYTES {
+            return Err(fail(ChainReason::DocumentSize));
+        }
+        remaining = remaining
+            .checked_sub(size)
+            .ok_or_else(|| fail(ChainReason::ChainSize))?;
         docs.push(doc);
-        match docs
-            .last()
-            .and_then(|d| d.value.get("inheritsFrom"))
-            .and_then(Value::as_str)
-        {
+        match parent {
             Some(parent) => current = parent,
             None => return Ok(docs),
         }

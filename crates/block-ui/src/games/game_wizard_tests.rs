@@ -1,5 +1,6 @@
 //! Product outcomes for drafts, catalog choices, and wizard boundaries.
 
+use anyhow::Context as _;
 use block_launcher::catalog::{InstanceColor, InstanceIcon};
 use gpui::{EntityInputHandler as _, Focusable as _, Modifiers, TestAppContext, point, px, size};
 
@@ -387,55 +388,72 @@ fn missing_release_keeps_setup_visible_and_focuses_the_version_choice(cx: &mut T
 
 #[gpui::test]
 fn leaving_a_changed_game_confirms_discard_and_untouched_game_does_not(cx: &mut TestAppContext) {
-    for changed in [false, true] {
-        let (view, cx) = crate::test_support::window(cx, |window, cx| {
-            let mut view = crate::tests::test_view(window, cx);
-            view.preferences.reduce_motion = true;
-            view.snapshot = ready_snapshot();
-            view.router.open_record(
-                crate::Tab::Instances,
-                crate::navigation::RecordRef::Instance("instance-a".into()),
+    let result = (|| -> anyhow::Result<()> {
+        for changed in [false, true] {
+            let (view, cx) = crate::test_support::window(cx, |window, cx| {
+                let mut view = crate::tests::test_view(window, cx);
+                view.preferences.reduce_motion = true;
+                view.snapshot = ready_snapshot();
+                view.router.open_record(
+                    crate::Tab::Instances,
+                    crate::navigation::RecordRef::Instance("instance-a".into()),
+                );
+                view
+            });
+            let parent = view.read_with(cx, |view, _| view.router.entry_id());
+            cx.simulate_resize(size(px(360.), px(720.)));
+            cx.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.handle(crate::UiAction::CreateInstance, window, cx);
+                });
+            });
+            click(cx, "wizard-kind-instance");
+            if changed {
+                view.update(cx, |view, cx| {
+                    if let Some(Form::Instance(form)) = &view.form {
+                        form.name
+                            .update(cx, |field, cx| field.set_value("Keep me", cx));
+                    }
+                });
+            }
+            let title = cx
+                .debug_bounds("game-title-label")
+                .context("rendered title text")?;
+            assert_eq!(title.center().x, px(180.));
+            assert_eq!(
+                cx.debug_bounds("window-chrome")
+                    .context("chrome")?
+                    .size
+                    .height,
+                px(56.)
             );
-            view
-        });
-        let parent = view.read_with(cx, |view, _| view.router.entry_id());
-        cx.simulate_resize(size(px(360.), px(720.)));
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.handle(crate::UiAction::CreateInstance, window, cx);
-            });
-        });
-        click(cx, "wizard-kind-instance");
-        if changed {
-            view.update(cx, |view, cx| {
-                if let Some(Form::Instance(form)) = &view.form {
-                    form.name
-                        .update(cx, |field, cx| field.set_value("Keep me", cx));
-                }
-            });
-        }
-        assert!(cx.debug_bounds("task-close").is_none());
-        click(cx, "wizard-back");
-        click(cx, "task-close");
-        if changed {
-            assert!(view.read_with(cx, |view, _| {
-                view.shell.surfaces.top().is_some_and(|layer| {
-                    matches!(layer.kind, crate::shell::Surface::DiscardGameDraft { .. })
-                })
-            }));
-            click(cx, "discard-game-stay");
-            assert!(view.read_with(cx, |view, cx| {
+            click(cx, "task-back");
+            assert!(view.read_with(cx, |view, _| view.router.game_wizard()
+                && view.shell.wizard.step == WizardStep::GetStarted));
+            click(cx, "wizard-kind-instance");
+            click(cx, "task-close");
+            if changed {
+                assert!(view.read_with(cx, |view, _| {
+                    view.shell.surfaces.top().is_some_and(|layer| {
+                        matches!(layer.kind, crate::shell::Surface::DiscardGameDraft { .. })
+                    })
+                }));
+                click(cx, "discard-game-stay");
+                assert!(view.read_with(cx, |view, cx| {
                 matches!(&view.form, Some(Form::Instance(form)) if form.name.read(cx).value(cx) == "Keep me")
             }));
-            click(cx, "task-close");
-            click(cx, "discard-game-confirm");
-        }
-        assert!(view.read_with(cx, |view, _| view.form.is_none()
-            && view.router.entry_id() == parent
-            && matches!(view.router.screen(),
+                click(cx, "task-close");
+                click(cx, "discard-game-confirm");
+            }
+            assert!(view.read_with(cx, |view, _| view.form.is_none()
+                && view.router.entry_id() == parent
+                && matches!(view.router.screen(),
                 crate::navigation::Screen::Record(crate::navigation::RecordRef::Instance(id))
                     if id == "instance-a")));
-    }
+        }
+        Ok(())
+    })();
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]
@@ -2117,6 +2135,15 @@ fn submitting_a_new_instance_saves_all_settings_without_mutating_the_selected_in
                 view.wizard_instance_icon(InstanceIcon::Leaf);
                 view.handle(crate::UiAction::SaveInstance, window, cx);
                 view.handle(crate::UiAction::SaveInstance, window, cx);
+                assert!(view.busy && view.pending_creation.is_some());
+                for command in [
+                    crate::UiAction::NavigationBack,
+                    crate::UiAction::ExitGameWizard,
+                ] {
+                    view.handle(command, window, cx);
+                    assert!(view.router.game_wizard() && !view.shell.surfaces.is_open());
+                    assert_eq!(view.shell.wizard.step, WizardStep::Setup);
+                }
             })
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

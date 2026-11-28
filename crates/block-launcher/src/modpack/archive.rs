@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{Read as _, Seek as _, SeekFrom, Write as _},
+    io::{Read, Seek, SeekFrom, Write as _},
     path::Path,
 };
 
@@ -13,7 +13,12 @@ use super::{
     review::ImportReview,
 };
 
+mod intake;
 mod overlay_review;
+mod session;
+pub(crate) use session::Admitted;
+pub use session::{inspect_batch, inspect_fresh_cancellable};
+pub use session::{inspect_routes, inspect_routes_cancellable};
 mod paths;
 use crate::game_import::{ComponentKey, Exclusion};
 pub(super) use paths::{PortablePaths, validate_pack_path};
@@ -25,14 +30,23 @@ const CENTRAL_ENTRY_SIGNATURE: [u8; 4] = *b"PK\x01\x02";
 // `ZipArchive` indexes entries by name and otherwise silently replaces a
 // duplicate. Count the central-directory records before using that index so a
 // duplicate can never disappear from validation.
-fn open_archive(path: &Path) -> anyhow::Result<ZipArchive<File>> {
-    let archive = ZipArchive::new(File::open(path)?)?;
+pub(super) fn check_cancel(cancel: &CancellationToken) -> anyhow::Result<()> {
+    ensure!(!cancel.is_cancelled(), "pack import cancelled");
+    Ok(())
+}
+
+fn open_archive<R: Read + Seek>(
+    reader: R,
+    cancel: &CancellationToken,
+) -> anyhow::Result<ZipArchive<R>> {
+    let archive = ZipArchive::new(reader)?;
     let expected = archive.len();
     let start = archive.central_directory_start();
     let mut file = archive.into_inner();
     file.seek(SeekFrom::Start(start))?;
     let mut count = 0_usize;
     loop {
+        check_cancel(cancel)?;
         let mut signature = [0_u8; 4];
         file.read_exact(&mut signature)?;
         if signature != CENTRAL_ENTRY_SIGNATURE {
@@ -55,14 +69,17 @@ fn open_archive(path: &Path) -> anyhow::Result<ZipArchive<File>> {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Entry {
-    pub(super) index: usize,
-    pub(super) path: String,
-    pub(super) directory: bool,
-    pub(super) size: u64,
+pub struct Entry {
+    pub index: usize,
+    pub path: String,
+    pub directory: bool,
+    pub size: u64,
 }
 
-fn entries(archive: &mut ZipArchive<File>) -> anyhow::Result<Vec<Entry>> {
+fn entries(
+    archive: &mut ZipArchive<impl Read + Seek>,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Vec<Entry>> {
     ensure!(
         archive.len() <= MAX_ARCHIVE_ENTRIES,
         "pack has too many entries"
@@ -70,6 +87,7 @@ fn entries(archive: &mut ZipArchive<File>) -> anyhow::Result<Vec<Entry>> {
     let mut result = Vec::with_capacity(archive.len());
     let mut paths = PortablePaths::default();
     for index in 0..archive.len() {
+        check_cancel(cancel)?;
         let file = archive.by_index(index)?;
         let name = std::str::from_utf8(file.name_raw()).context("pack filename is not UTF-8")?;
         let directory = file.is_dir();
@@ -100,7 +118,10 @@ fn entries(archive: &mut ZipArchive<File>) -> anyhow::Result<Vec<Entry>> {
     Ok(result)
 }
 
-pub(super) fn metadata(archive: &mut ZipArchive<File>, entry: &Entry) -> anyhow::Result<Vec<u8>> {
+pub(super) fn metadata(
+    archive: &mut ZipArchive<impl Read + Seek>,
+    entry: &Entry,
+) -> anyhow::Result<Vec<u8>> {
     ensure!(!entry.directory, "pack metadata is a directory");
     let mut file = archive.by_index(entry.index)?;
     ensure!(
@@ -149,6 +170,7 @@ fn prism_game_root(entries: &[Entry], prefix: &str) -> anyhow::Result<String> {
     Ok(roots[0].clone())
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Offer<'a> {
     pub(super) name: &'a str,
     pub(super) mrpack_extension: bool,
@@ -166,12 +188,14 @@ impl<'a> Offer<'a> {
 }
 
 fn parse(
-    archive: &mut ZipArchive<File>,
+    archive: &mut ZipArchive<impl Read + Seek>,
     entries: &[Entry],
     offer: Offer<'_>,
+    cancel: &CancellationToken,
 ) -> anyhow::Result<PackInspection> {
     let mut candidates = Vec::new();
     for entry in entries {
+        check_cancel(cancel)?;
         let (prefix, name) = entry
             .path
             .rsplit_once('/')
@@ -221,7 +245,7 @@ fn parse(
             "Modrinth pack metadata is missing"
         );
     }
-    let mut inspection = if let Some((format, entry, prefix)) = candidates.first() {
+    if let Some((format, entry, prefix)) = candidates.first() {
         let bytes = metadata(archive, entry)?;
         let mut inspection = match format {
             PackFormat::Modrinth => mrpack::parse(&bytes)?,
@@ -235,13 +259,12 @@ fn parse(
             PackFormat::Plain => anyhow::bail!("plain packs have no format marker"),
         };
         inspection.archive_prefix.clone_from(prefix);
-        inspection
+        Ok(inspection)
+    } else if offer.legacy_root.is_some() {
+        plain::parse(archive, entries, &offer, cancel)
     } else {
-        plain::parse(archive, entries, &offer)?
-    };
-    validate_content_paths(entries, &inspection)?;
-    inspection.content_entries = overlay_review::content_entries(archive, entries, &inspection)?;
-    Ok(inspection)
+        plain::base_inspection(entries, plain::game_root(entries, None)?, offer.name)
+    }
 }
 
 fn archive_name(path: &Path) -> &str {
@@ -330,16 +353,21 @@ fn excluded_for(path: &str, directory: bool, plain: bool) -> bool {
     if matches!(
         first,
         "versions" | "libraries" | "assets" | "runtime" | "runtimes" | "jre" | "java"
-    ) || first.starts_with("launcher_")
-        || first.starts_with(".block-")
+    ) || launcher_private(first)
     {
         return true;
     }
-    !directory
-        && !path.contains('/')
-        && [".exe", ".jar", ".bat", ".cmd", ".ps1", ".sh"]
-            .iter()
-            .any(|extension| first.ends_with(extension))
+    !directory && !path.contains('/') && (first.ends_with(".jar") || script_or_executable(first))
+}
+
+pub(super) fn launcher_private(name: &str) -> bool {
+    name.starts_with("launcher_") || name.starts_with(".block-")
+}
+
+pub(super) fn script_or_executable(name: &str) -> bool {
+    [".exe", ".bat", ".cmd", ".ps1", ".sh"]
+        .iter()
+        .any(|extension| name.ends_with(extension))
 }
 
 fn validate_content_paths(entries: &[Entry], inspection: &PackInspection) -> anyhow::Result<()> {
@@ -358,7 +386,7 @@ fn validate_content_paths(entries: &[Entry], inspection: &PackInspection) -> any
 /// # Errors
 /// Rejects unsupported, ambiguous, malformed or unsafe packs.
 pub fn inspect(path: &Path) -> anyhow::Result<PackInspection> {
-    inspect_source(path, Offer::fresh(path, None))
+    inspect_existing(path, None, &CancellationToken::new())
 }
 
 /// Inspect a local archive and return a URL-free snapshot of its source facts.
@@ -367,24 +395,45 @@ pub fn inspect(path: &Path) -> anyhow::Result<PackInspection> {
 /// Rejects unsupported, ambiguous, malformed or unsafe packs.
 pub fn inspect_with_review(path: &Path) -> anyhow::Result<(PackInspection, ImportReview)> {
     let source = path.canonicalize()?;
-    let mut archive = open_archive(&source)?;
-    let entries = entries(&mut archive)?;
-    let inspected = parse(&mut archive, &entries, Offer::fresh(path, None))?;
-    let review = overlay_review::review(source, &inspected, &entries);
-    Ok((inspected, review))
+    let session =
+        session::Session::fresh(&source, Offer::fresh(path, None), &CancellationToken::new())?
+            .singular()?;
+    let review = overlay_review::review(source, &session.inspection, &session.entries);
+    Ok((session.inspection, review))
 }
 
 pub(super) fn inspect_existing(
     path: &Path,
     legacy_root: Option<&str>,
+    cancel: &CancellationToken,
 ) -> anyhow::Result<PackInspection> {
-    inspect_source(path, Offer::fresh(path, legacy_root))
+    Ok(
+        session::Session::fresh(path, Offer::fresh(path, legacy_root), cancel)?
+            .singular()?
+            .inspection,
+    )
 }
 
-fn inspect_source(source: &Path, offer: Offer<'_>) -> anyhow::Result<PackInspection> {
-    let mut archive = open_archive(source)?;
-    let entries = entries(&mut archive)?;
-    parse(&mut archive, &entries, offer)
+/// Inspect for a consumer that can publish only an ordinary schema-1 pack.
+///
+/// # Errors
+/// Concrete version candidates need a candidate-aware writer; use
+/// [`inspect_routes`] for their read-only review.
+pub fn inspect_for_creation(path: &Path) -> anyhow::Result<PackInspection> {
+    inspect_for_creation_cancellable(path, &CancellationToken::new())
+}
+
+/// Inspect an ordinary pack for a caller that can abandon the source scan.
+///
+/// # Errors
+/// Returns cancellation or the same admission errors as [`inspect_for_creation`].
+pub fn inspect_for_creation_cancellable(
+    path: &Path,
+    cancel: &CancellationToken,
+) -> anyhow::Result<PackInspection> {
+    let inspection = inspect_existing(path, None, cancel)?;
+    inspection.require_ordinary()?;
+    Ok(inspection)
 }
 
 /// Copy only the approved local content into a new empty private directory.
@@ -402,37 +451,22 @@ pub fn extract_overrides(
     cancel: &CancellationToken,
 ) -> anyhow::Result<()> {
     ensure!(!cancel.is_cancelled(), "pack import cancelled");
-    let mut archive = open_archive(path)?;
-    let entries = entries(&mut archive)?;
-    // This path locates the bytes, not a new offer. Plain has no embedded name;
-    // standard names and format markers must still be parsed from the archive.
-    let mut current = parse(
-        &mut archive,
-        &entries,
-        Offer {
-            name: inspected.source_name()?,
-            mrpack_extension: inspected.format == PackFormat::Modrinth,
-            legacy_root: None,
-        },
-    )?;
-    if current.format == PackFormat::Plain
-        && inspected.target_evidence == TargetEvidence::UserSelected
-    {
-        current
-            .minecraft_version
-            .clone_from(&inspected.minecraft_version);
-        current.loader.clone_from(&inspected.loader);
-        current.target_evidence = TargetEvidence::UserSelected;
-    }
-    ensure!(
-        &current == inspected,
-        "pack metadata changed; inspect it again (manifest or overlay content differs)"
-    );
+    Admitted::new(path, inspected, cancel)?.extract(destination, cancel)
+}
+
+fn extract(
+    archive: &mut ZipArchive<impl Read + Seek>,
+    records: &[Entry],
+    current: &PackInspection,
+    destination: &Path,
+    cancel: &CancellationToken,
+) -> anyhow::Result<()> {
+    ensure!(!cancel.is_cancelled(), "pack import cancelled");
     fs::create_dir(destination)?;
     for Projected {
         entry,
         destination: path,
-    } in projection(&entries, &current.content, &current.archive_prefix)
+    } in projection(records, &current.content, &current.archive_prefix)
     {
         ensure!(!cancel.is_cancelled(), "pack import cancelled");
         let target = destination.join(path);
