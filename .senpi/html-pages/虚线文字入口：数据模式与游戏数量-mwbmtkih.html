@@ -1,0 +1,316 @@
+﻿<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<html lang="zh-Hans">
+<head><style id="t3-theme">:root{color-scheme:dark;--background:#0a0a0a;--foreground:#f5f5f5;--muted-foreground:#818181;--chart-1:#60a5fa;--font-sans:-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;--font-mono:"SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;--radius:0.625rem;}@media (prefers-color-scheme: light){:root{color-scheme:light;--background:#ffffff;--foreground:#0a0a0a;--muted-foreground:#525252;--chart-1:#1d4ed8;--font-sans:-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;--font-mono:"SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;--radius:0.625rem;}}html{background:var(--background);color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;scrollbar-width:none}html::-webkit-scrollbar{display:none}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}</style><script>(function(){var s=document.getElementById("t3-theme");if(!s)return;var b="html{background:var(--background);color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;scrollbar-width:none}html::-webkit-scrollbar{display:none}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}";try{var m=window.matchMedia("(prefers-color-scheme: light)");var a=function(){s.textContent=m.matches?":root{color-scheme:light;--background:#ffffff;--foreground:#0a0a0a;--muted-foreground:#525252;--chart-1:#1d4ed8;--font-sans:-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;--font-mono:\"SF Mono\", \"SFMono-Regular\", Menlo, Consolas, \"Liberation Mono\", monospace;--radius:0.625rem;}":":root{color-scheme:dark;--background:#0a0a0a;--foreground:#f5f5f5;--muted-foreground:#818181;--chart-1:#60a5fa;--font-sans:-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;--font-mono:\"SF Mono\", \"SFMono-Regular\", Menlo, Consolas, \"Liberation Mono\", monospace;--radius:0.625rem;}"+b;};a();if(m.addEventListener)m.addEventListener("change",a);}catch(e){}})();</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>把数据模式本身做成入口</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; color: var(--foreground, light-dark(#171717, #f5f5f5));
+      background: var(--background, light-dark(#fff, #171717));
+      font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+      --proposal-muted: var(--muted-foreground, light-dark(#646464, #b5b5b5));
+      --proposal-surface: var(--muted, light-dark(#f4f4f4, #292929));
+      --proposal-border: color-mix(in srgb, var(--foreground, light-dark(#171717, #f5f5f5)) 55%, var(--background, light-dark(#fff, #171717)));
+      --proposal-warning: var(--warning, light-dark(#935800, #f4c16e));
+    }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible {
+      outline: 2px solid currentColor; outline-offset: 3px;
+    }
+    [hidden] { display: none !important; }
+    .proposal { max-width: 850px; }
+    .proposal h1 { font-size: 20px; line-height: 1.4; margin: 0 0 8px; font-weight: 650; }
+    .proposal-intro { color: var(--proposal-muted); margin: 0 0 24px; max-width: 60ch; }
+    .proposal-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 28px; }
+    .proposal-column { min-width: 0; }
+    .proposal-column > h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
+    .proposal-preview { width: 100%; max-width: 360px; padding: 16px; }
+    .proposal-card {
+      position: relative; border-radius: 8px; background: var(--proposal-surface);
+      padding: 16px 44px 16px 16px; min-width: 0;
+    }
+    .proposal-name { margin: 0; font-size: 14px; font-weight: 700; line-height: 20px; overflow-wrap: anywhere; }
+    .proposal-meta { min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; color: var(--proposal-muted); }
+    .proposal-legacy-meta { display: flex; align-items: center; gap: 4px; margin-top: 4px; min-height: 24px; }
+    .proposal-legacy-meta .proposal-meta { flex: 1; min-width: 0; }
+    .proposal-legacy-action {
+      width: 56px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 12px; font-size: 12px; flex: 0 0 auto;
+      background: var(--card, light-dark(#fff, #171717));
+    }
+    .proposal-check {
+      position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+      width: 16px; height: 16px; border: 1px solid var(--proposal-border); border-radius: 4px;
+      display: grid; place-items: center;
+    }
+    .proposal-check svg { width: 12px; height: 12px; }
+    .proposal-card.is-selected .proposal-check {
+      background: var(--foreground, light-dark(#171717, #f5f5f5));
+      border-color: var(--foreground, light-dark(#171717, #f5f5f5));
+      color: var(--background, light-dark(#fff, #171717));
+    }
+    .proposal-card:not(.is-selected) .proposal-check svg { visibility: hidden; }
+    .proposal-card:not(.is-selected) { background: transparent; }
+    .proposal-copy { pointer-events: none; position: relative; }
+    .proposal-selection { position: absolute; inset: 0; width: 100%; border: 0; padding: 0; border-radius: inherit; background: transparent; }
+    .proposal-selection:focus-visible { outline-offset: -2px; }
+    .proposal-meta-cluster { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; margin-top: 4px; }
+    .proposal-mode, .proposal-count-entry {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto;
+      min-height: 24px; padding: 3px 0; border: 0; border-radius: 3px;
+      color: var(--foreground, light-dark(#171717, #f5f5f5)); background: transparent;
+      font-size: 12px; line-height: 18px;
+      text-decoration: underline; text-decoration-style: dashed;
+      text-decoration-thickness: 1px; text-underline-offset: 3px;
+      text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+      transition: text-decoration-color 120ms ease, opacity 120ms ease;
+    }
+    .proposal-mode svg, .proposal-count-entry svg { width: 12px; height: 12px; flex: 0 0 auto; }
+    .proposal-mode:hover, .proposal-count-entry:hover { text-decoration-color: currentColor; }
+    .proposal-mode:active, .proposal-count-entry:active { opacity: .78; }
+    .proposal-source-example { margin-bottom: 24px; }
+    .proposal-source-label { margin: 0 0 8px; font-size: 12px; color: var(--proposal-muted); }
+    .proposal-source-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; }
+    .proposal-source-heading .proposal-name { min-width: 0; max-width: 100%; }
+    .proposal-source-path { margin: 4px 0 0; }
+    .proposal-source-card.is-selected .proposal-check {
+      border-radius: 50%; border-width: 2px; background: transparent;
+      color: var(--foreground, light-dark(#171717, #f5f5f5));
+    }
+    .proposal-radio-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .proposal-risk { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 260ms cubic-bezier(.2,.8,.2,1), opacity 150ms ease; }
+    .proposal-risk.is-hidden { grid-template-rows: 0fr; opacity: 0; }
+    .proposal-risk > div { overflow: hidden; min-height: 0; }
+    .proposal-risk p { color: var(--proposal-warning); margin: 8px 0 0; font-size: 12px; line-height: 18px; }
+    .proposal-list { display: grid; gap: 8px; }
+    .proposal-list-heading { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 12px; color: var(--proposal-muted); font-size: 12px; }
+    .proposal-explanation { margin: 20px 0 0; padding-left: 18px; max-width: 36ch; color: var(--proposal-muted); font-size: 13px; }
+    .proposal-explanation li + li { margin-top: 10px; }
+    .proposal-caption { font-size: 12px; line-height: 1.6; color: var(--proposal-muted); margin: 16px 0 0; max-width: 60ch; }
+    .proposal-footer { margin-top: 20px; }
+    .proposal-add, .proposal-apply {
+      width: 100%; min-height: 36px; border: 0; border-radius: 7px; padding: 8px 12px;
+      background: var(--foreground, light-dark(#171717, #f5f5f5));
+      color: var(--background, light-dark(#fff, #171717)); font-size: 13px;
+    }
+    .proposal-add:disabled { cursor: not-allowed; opacity: .55; }
+    .proposal-policy-header { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+    .proposal-back { min-width: 24px; min-height: 28px; background: transparent; border: 0; padding: 2px 0; font-size: 20px; border-radius: 3px; }
+    .proposal-policy-header h3 { margin: 0; font-size: 16px; line-height: 24px; }
+    .proposal-policy-subject { margin: 0 0 16px; overflow-wrap: anywhere; color: var(--proposal-muted); font-size: 13px; }
+    .proposal-policy-options { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
+    .proposal-policy-option { position: relative; border-radius: 8px; padding: 16px 44px 16px 16px; background: var(--proposal-surface); cursor: pointer; }
+    .proposal-policy-option input { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; margin: 0; accent-color: var(--foreground, light-dark(#171717, #f5f5f5)); }
+    .proposal-policy-option strong { font-size: 14px; }
+    .proposal-policy-option p { font-size: 12px; margin: 6px 0 0; color: var(--proposal-muted); }
+    .proposal-policy-actions { margin-top: 24px; }
+    .proposal-status { min-height: 18px; margin: 12px 0 0; font-size: 12px; color: var(--proposal-muted); }
+    @media (prefers-reduced-motion: reduce) {
+      .proposal-mode, .proposal-count-entry, .proposal-risk { transition: none; }
+    }
+  </style>
+</head>
+<body>
+<main class="proposal">
+  <h1>数据模式和数量，共用轻量入口</h1>
+  <p class="proposal-intro">点击虚线文字，试试两种入口。</p>
+  <div class="proposal-columns">
+    <section class="proposal-column" aria-labelledby="current-title">
+      <h2 id="current-title">现有结构</h2>
+      <div class="proposal-preview">
+        <div class="proposal-card is-selected">
+          <h3 class="proposal-name">生存世界</h3>
+          <div class="proposal-legacy-meta">
+            <span class="proposal-meta">1.20.6 · Vanilla · 共享</span>
+            <span class="proposal-legacy-action">调整</span>
+          </div>
+          <div class="proposal-risk"><div><p>共享数据可能影响其他版本的维护。</p></div></div>
+          <span class="proposal-check" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 8 3 3 7-7"/></svg></span>
+        </div>
+        <ul class="proposal-explanation">
+          <li>“共享”与“调整”分在两处，读者需要自己建立关联。</li>
+          <li>固定 56px 的按钮挤压版本信息，在每张卡上形成一列白色胶囊。</li>
+          <li>靠近 Checkbox，却属于另一种操作，视觉上容易混淆。</li>
+        </ul>
+      </div>
+    </section>
+    <section class="proposal-column" aria-labelledby="recommended-title">
+      <h2 id="recommended-title">建议：统一虚线文字入口</h2>
+      <div class="proposal-preview" id="proposal-preview">
+        <div class="proposal-source-example">
+          <p class="proposal-source-label">数量入口示意 · 点击可定位下方实例列表</p>
+          <div class="proposal-card proposal-source-card is-selected">
+            <div class="proposal-source-heading">
+              <h3 class="proposal-name">本地 Minecraft 文件夹</h3>
+              <button class="proposal-count-entry" id="proposal-source-entry" type="button" aria-label="查看已选 3 个游戏的实例列表"><span id="proposal-source-count">3 games</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+            </div>
+            <p class="proposal-meta proposal-source-path">.minecraft/</p>
+            <span class="proposal-check" aria-hidden="true"><span class="proposal-radio-dot"></span></span>
+          </div>
+        </div>
+        <div id="proposal-list-page">
+          <div class="proposal-list-heading"><span id="proposal-count">已选 3 / 3</span><span>点击模式文字可查看调整页</span></div>
+          <div class="proposal-list">
+            <article class="proposal-card is-selected" data-instance="shared">
+              <button class="proposal-selection" type="button" role="checkbox" aria-checked="true" aria-label="选择生存世界"><span class="proposal-check" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 8 3 3 7-7"/></svg></span></button>
+              <div class="proposal-copy">
+                <h3 class="proposal-name">生存世界</h3>
+                <div class="proposal-meta-cluster">
+                  <span class="proposal-meta">1.20.6 · Vanilla</span>
+                  <button class="proposal-mode" type="button" aria-label="修改生存世界的数据位置，当前共享数据"><span>共享数据</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                </div>
+                <div class="proposal-risk"><div><p>共享数据可能影响其他版本的维护。</p></div></div>
+              </div>
+            </article>
+            <article class="proposal-card is-selected" data-instance="isolated">
+              <button class="proposal-selection" type="button" role="checkbox" aria-checked="true" aria-label="选择独立整合包"><span class="proposal-check" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 8 3 3 7-7"/></svg></span></button>
+              <div class="proposal-copy">
+                <h3 class="proposal-name">独立整合包</h3>
+                <div class="proposal-meta-cluster">
+                  <span class="proposal-meta">1.21.2 · Fabric</span>
+                  <button class="proposal-mode" type="button" aria-label="修改独立整合包的数据位置，当前隔离数据"><span>隔离数据</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                </div>
+                <div class="proposal-risk is-hidden" aria-hidden="true"><div><p>共享数据可能影响其他版本的维护。</p></div></div>
+              </div>
+            </article>
+            <article class="proposal-card is-selected" data-instance="unknown">
+              <button class="proposal-selection" type="button" role="checkbox" aria-checked="true" aria-label="选择旧版存档"><span class="proposal-check" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 8 3 3 7-7"/></svg></span></button>
+              <div class="proposal-copy">
+                <h3 class="proposal-name">旧版存档</h3>
+                <div class="proposal-meta-cluster">
+                  <span class="proposal-meta">1.21.1 · Vanilla</span>
+                  <button class="proposal-mode" type="button" aria-label="修改旧版存档的数据位置，当前暂用隔离"><span>暂用隔离</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                </div>
+                <div class="proposal-risk"><div><p>暂用隔离，原有数据可能不可见。</p></div></div>
+              </div>
+            </article>
+          </div>
+          <div class="proposal-footer"><button class="proposal-add" id="proposal-add" type="button" disabled>添加 3 个实例</button></div>
+        </div>
+        <div id="proposal-policy-page" hidden>
+          <div class="proposal-policy-header">
+            <button class="proposal-back" id="proposal-back" type="button" aria-label="返回实例列表">‹</button>
+            <h3>数据位置</h3>
+          </div>
+          <p class="proposal-policy-subject" id="proposal-subject"></p>
+          <form id="proposal-policy-form">
+            <fieldset class="proposal-policy-options" aria-label="选择数据模式">
+              <label class="proposal-policy-option"><input type="radio" name="policy" value="shared"><strong>共享数据</strong><p>使用来源目录中的 mods、saves 和 config。</p></label>
+              <label class="proposal-policy-option"><input type="radio" name="policy" value="isolated"><strong>隔离数据</strong><p>使用这个实例自己的游戏数据目录。</p></label>
+            </fieldset>
+            <div class="proposal-policy-actions"><button class="proposal-apply" type="submit">应用到草稿</button></div>
+          </form>
+        </div>
+        <p class="proposal-status" id="proposal-status" aria-live="polite"></p>
+        <p class="proposal-caption">设计原型，使用示例内容，不执行导入。现有 Card 扩张、Checkbox 居中和数据确认规则继续保留；这里的浏览器过渡不作为原生动效验收。</p>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+  /** @typedef {'shared'|'isolated'} Policy */
+  /** @typedef {{card: HTMLElement, modeButton: HTMLButtonElement, modeText: HTMLElement, selection: HTMLButtonElement, risk: HTMLElement, riskText: HTMLParagraphElement, name: string, policy: Policy, selected: boolean, confirmedPolicy: Policy|null, uncertain: boolean}} PreviewItem */
+  const listPage = document.getElementById('proposal-list-page');
+  const policyPage = document.getElementById('proposal-policy-page');
+  const subject = document.getElementById('proposal-subject');
+  const count = document.getElementById('proposal-count');
+  const status = document.getElementById('proposal-status');
+  const add = document.getElementById('proposal-add');
+  const back = document.getElementById('proposal-back');
+  const form = document.getElementById('proposal-policy-form');
+  const sourceEntry = document.getElementById('proposal-source-entry');
+  const sourceCount = document.getElementById('proposal-source-count');
+  if (!(listPage instanceof HTMLElement && policyPage instanceof HTMLElement &&
+      subject instanceof HTMLElement && count instanceof HTMLElement && status instanceof HTMLElement &&
+      add instanceof HTMLButtonElement && back instanceof HTMLButtonElement && form instanceof HTMLFormElement &&
+      sourceEntry instanceof HTMLButtonElement && sourceCount instanceof HTMLElement)) {
+    throw new TypeError('Preview page structure is incomplete');
+  }
+  /** @type {PreviewItem[]} */
+  const items = [...document.querySelectorAll('[data-instance]')].map(card => {
+    const modeButton = card.querySelector('.proposal-mode');
+    const modeText = modeButton?.querySelector('span');
+    const selection = card.querySelector('.proposal-selection');
+    const risk = card.querySelector('.proposal-risk');
+    const riskText = risk?.querySelector('p');
+    const name = card.querySelector('h3')?.textContent;
+    if (!(card instanceof HTMLElement && modeButton instanceof HTMLButtonElement &&
+        modeText instanceof HTMLElement && selection instanceof HTMLButtonElement &&
+        risk instanceof HTMLElement && riskText instanceof HTMLParagraphElement && name)) {
+      throw new TypeError('Preview card structure is incomplete');
+    }
+    return { card, modeButton, modeText, selection, risk, riskText, name,
+      policy: card.dataset.instance === 'shared' ? 'shared' : 'isolated',
+      selected: true, confirmedPolicy: null, uncertain: card.dataset.instance === 'unknown' };
+  });
+  /** @type {PreviewItem|null} */
+  let active = null;
+  function update() {
+    for (const item of items) {
+      const confirmed = item.confirmedPolicy === item.policy;
+      const label = item.policy === 'shared' ? '共享数据' : item.uncertain && !confirmed ? '暂用隔离' : '隔离数据';
+      item.modeText.textContent = label;
+      item.modeButton.setAttribute('aria-label', `修改${item.name}的数据位置，当前${label}`);
+      item.card.classList.toggle('is-selected', item.selected);
+      item.selection.setAttribute('aria-checked', String(item.selected));
+      const showRisk = item.selected && !confirmed &&
+        (item.policy === 'shared' || item.card.dataset.instance !== 'isolated');
+      item.riskText.textContent = item.policy === 'shared'
+        ? '共享数据可能影响其他版本的维护。'
+        : '暂用隔离，原有数据可能不可见。';
+      item.risk.classList.toggle('is-hidden', !showRisk);
+      item.risk.setAttribute('aria-hidden', String(!showRisk));
+    }
+    const selected = items.filter(item => item.selected).length;
+    count.textContent = `已选 ${selected} / ${items.length}`;
+    add.textContent = `添加 ${selected} 个实例`;
+    sourceCount.textContent = `${selected} ${selected === 1 ? 'game' : 'games'}`;
+    sourceEntry.setAttribute('aria-label', `查看已选 ${selected} 个游戏的实例列表`);
+  }
+  for (const item of items) {
+    item.selection.addEventListener('click', () => { item.selected = !item.selected; update(); });
+    item.modeButton.addEventListener('click', () => {
+      active = item;
+      subject.textContent = item.name;
+      for (const input of form.querySelectorAll('input')) input.checked = input.value === item.policy;
+      listPage.hidden = true;
+      policyPage.hidden = false;
+      status.textContent = '调整数据位置不会改变这个实例的勾选状态。';
+      back.focus();
+    });
+  }
+  /** @param {boolean} confirm */
+  function returnToList(confirm) {
+    if (!active) return;
+    const checked = form.querySelector('input:checked');
+    if (!(checked instanceof HTMLInputElement && (checked.value === 'shared' || checked.value === 'isolated'))) {
+      throw new TypeError('Preview policy must be shared or isolated');
+    }
+    const item = active;
+    item.policy = checked.value;
+    if (confirm) item.confirmedPolicy = item.policy;
+    update();
+    policyPage.hidden = true;
+    listPage.hidden = false;
+    status.textContent = confirm ? '已应用到演示草稿，原实例勾选状态不变。' : '已返回，模式草稿保留，尚未确认。';
+    item.modeButton.focus();
+    active = null;
+  }
+  back.addEventListener('click', () => returnToList(false));
+  sourceEntry.addEventListener('click', () => {
+    if (active) returnToList(false);
+    listPage.scrollIntoView({block: 'nearest'});
+    items[0].selection.focus();
+    status.textContent = '已定位到实例列表；数量反映当前勾选的实例。';
+  });
+  form.addEventListener('submit', event => { event.preventDefault(); returnToList(true); });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !policyPage.hidden) { event.preventDefault(); returnToList(false); }
+  });
+</script>
+</body>
+</html>

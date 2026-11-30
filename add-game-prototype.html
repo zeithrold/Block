@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://esm.sh; connect-src 'none'; form-action 'none'">
+<title>Block · 添加游戏交互原型</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1c1c1c);--ink:light-dark(#191919,#eee);--sub:light-dark(#626262,#b6b6b6);--line:light-dark(#dedede,#424242);--soft:light-dark(#f5f5f5,#292929);--canvas:light-dark(#efefed,#111);font:14px/1.5 system-ui,sans-serif;color:var(--ink)}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas)}.stage{min-height:100svh;display:flex;gap:64px;align-items:center;justify-content:center;padding:24px}
+aside{width:208px}.brand{display:flex;align-items:center;gap:8px;font-weight:650}.brand svg{width:22px;height:22px}aside h1{font-size:24px;margin:24px 0 20px}aside label,.field{display:grid;gap:6px;margin:14px 0}aside label,small,p,.detail{color:var(--sub);font-size:12px}p{margin:5px 0 16px;line-height:1.65}
+button,select,input{color:inherit;font:inherit}button,select{cursor:pointer}button{background:transparent;border:0}select,input:not([type=checkbox]){width:100%;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid currentColor;outline-offset:-3px}button:disabled{opacity:.45;cursor:not-allowed}button:not(:disabled):hover{background:var(--soft)}.reset{border-bottom:1px solid var(--line);padding:5px 0}
+.window{position:relative;width:min(360px,100%);height:720px;max-height:calc(100svh - 48px);background:var(--bg);border-radius:13px;overflow:hidden;box-shadow:0 0 0 1px var(--line),0 10px 40px #0001;isolation:isolate}
+#base{height:100%;display:flex;flex-direction:column}header{flex:none;height:56px;display:grid;grid-template-columns:minmax(32px,1fr) auto minmax(32px,1fr);align-items:center;justify-items:start;gap:8px;padding:0 16px;border-bottom:1px solid var(--line);font-weight:550}.appbar-title{justify-self:center;text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chrome{justify-self:end;letter-spacing:5px;color:var(--sub)}main{padding:18px 16px;overflow:auto;flex:1;min-height:0}.page{animation:arrive .18s ease-out}h2{font-size:20px;line-height:1.35;margin:0}h3{font-size:13px;margin:18px 0 7px}.group{border:1px solid var(--line);border-radius:12px;overflow:hidden}.row{display:flex;align-items:center;gap:10px;text-align:left;width:100%;padding:12px}.group>:not(:first-child){border-top:1px solid var(--line)}.row span{flex:1;min-width:0;overflow-wrap:anywhere}.detail{display:block;margin-top:3px;font-weight:400}.row strong{font-weight:600}svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}.end{width:14px;color:var(--sub)}.bar{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line);align-items:center}.btn,.primary{border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:36px}.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}button.primary:not(:disabled):hover{background:var(--ink);opacity:.85}.grow{flex:1}.spacer{flex:1}.field{font-size:13px;font-weight:550}.field select,.field input{font-weight:400}.row input{accent-color:var(--ink)}.file{display:none}
+.veil{position:absolute;inset:0;background:#0004;display:flex;align-items:flex-end}.sheet{width:100%;max-height:94%;overflow:auto;background:var(--bg);border-radius:16px 16px 0 0;padding:16px;box-shadow:0 -4px 24px #0001;animation:up .28s cubic-bezier(.18,.78,.24,1)}.sheethead{display:flex;align-items:center;justify-content:space-between}.x{width:32px;height:32px;border-radius:7px;font-size:19px}.actions{display:grid;gap:8px;margin-top:18px}.mini{font-size:12px;text-align:center}.sheet h3{margin-top:12px}.note{padding:10px;background:var(--soft);border-radius:8px;color:var(--sub)}[hidden]{display:none!important}
+@keyframes up{from{transform:translateY(85%)}}@keyframes arrive{from{opacity:.25;transform:translateY(3px)}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}@media(max-width:680px){.stage{flex-direction:column-reverse;justify-content:flex-end;gap:20px;padding:12px}aside{width:min(360px,100%)}aside h1{font-size:18px;margin:8px 0}.window{flex:none;max-height:calc(100svh - 24px)}}
+.ghost{min-height:36px;padding:8px 12px;border:0;border-radius:8px;background:transparent}
+.sheethead.detail-head{justify-content:flex-start;gap:8px;margin-bottom:12px}.sheet-back{display:grid;place-items:center}.sheet-back svg{transform:rotate(180deg)}
+.facts{margin:12px 0 0;border-block:1px solid var(--line)}.facts>div{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px;padding:9px 2px}.facts>div+div{border-top:1px solid var(--line)}.facts dt{color:var(--sub)}.facts dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}.pick{display:flex;align-items:center;padding-left:10px}.pick .row{flex:1;min-width:0}
+.item-title{min-width:0;overflow-wrap:anywhere}.item-title small{display:block;margin-top:3px}.facts{border:0;margin:14px 0}.facts>div{padding:3px 0}.facts>div+div{border:0}.resource-section{border-top:1px solid var(--line);padding:12px 0 0;margin-top:12px}.resource-section h3{margin:0 0 6px}.resource-section p{margin:0;color:var(--ink);font-size:13px}.file-summary{display:block;color:var(--sub);margin:4px 0 0;padding-left:18px;font-size:13px;overflow-wrap:anywhere}
+.read-list{list-style:none;margin:12px 0 0;padding:0}.read-list .row{padding:9px 12px}.read-list svg{color:var(--sub)}.read-list .detail{white-space:pre-line}
+.bar{flex-direction:column;align-items:stretch}
+.games-heading{display:flex;justify-content:space-between;align-items:center;margin:12px 0 4px}.games-heading h3{margin:0}.games-heading .ghost{font-size:12px}
+.batch-row{display:flex;align-items:stretch}.batch-row>.row{min-width:0;flex:1;padding-left:0}.batch-check{width:42px;flex:none;display:grid;place-items:center;cursor:pointer}.batch-check input{width:16px;height:16px;margin:0;accent-color:var(--ink);cursor:pointer}
+.sheet .row input[type=radio]{width:16px;height:16px;flex:none;margin:0;padding:0;accent-color:var(--ink)}
+.publication a{color:inherit;text-decoration:none}.publication a:hover,.publication a:focus-visible{background:var(--soft)}.publication a:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+.credit-loading::after{content:"";width:14px;height:14px;flex:none;border:2px solid var(--line);border-top-color:var(--sub);border-radius:50%;animation:credit-spin .8s linear infinite}@keyframes credit-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.credit-loading::after{animation:none}}
+.pack-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:100px;padding:14px;border:1px dashed var(--line);border-radius:12px;background:var(--soft);text-align:center}.pack-drop>svg{margin-bottom:3px;color:var(--sub)}.pack-drop.active{border-color:var(--ink);outline:1px solid var(--ink);outline-offset:-2px}.pack-drop-msg:empty{display:none}
+.appbar-nav,.appbar-window{display:flex;align-items:center;gap:4px}.appbar-nav .x{display:grid;place-items:center}.appbar-window{justify-self:end;gap:0;color:var(--sub)}.appbar-window span{width:32px;text-align:center;font-size:16px}
+.version-layout{height:100%;min-height:0;display:flex;flex-direction:column;gap:12px}.version-tabs{display:flex;border-radius:9px;background:var(--soft);padding:3px;gap:2px;border:1px solid var(--line)}.version-tabs button{flex:1;min-height:32px;border-radius:6px;color:var(--sub)}.version-tabs button[aria-selected=true]{background:var(--bg);color:var(--ink);font-weight:600;box-shadow:0 1px 3px #0002}#version-panel{overflow:auto;min-height:0;flex:1}#version-panel section:first-child h3{margin-top:0}.version-choice{cursor:pointer;min-height:42px}.version-choice:hover{background:var(--soft)}.version-choice input[type=radio]{width:16px;height:16px;margin:0;padding:0;flex:none;accent-color:var(--ink)}
+.version-search{position:relative}.version-search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:16px;height:16px;color:var(--sub);pointer-events:none}.version-search input[type=search]{padding-left:34px}
+.loader-layout>div>p{margin:4px 0 0}.loader-layout>.field{margin:0}.loader-builds{flex:1;min-height:0;overflow:auto}
+.kind-select{position:relative}.kind-trigger{display:flex;align-items:center;justify-content:space-between;background:var(--bg);border:1px solid var(--line);border-radius:10px;height:32px;padding:0 10px;font-size:14px;font-weight:400;text-align:left;width:100%}.kind-trigger svg{width:14px;color:var(--sub)}.kind-popup{position:absolute;z-index:3;inset-inline:0;top:calc(100% + 4px);padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 5px 16px #0002}.kind-option{display:flex;align-items:center;justify-content:space-between;min-height:30px;padding:0 8px;border-radius:6px;font-size:14px;font-weight:400;cursor:pointer}.kind-option.active{background:var(--soft)}.kind-option svg{width:15px}
+.opt-download{margin-bottom:12px}
+.catalog-status{display:flex;align-items:center;gap:8px;padding:10px 2px;font-size:13px;color:var(--sub)}.catalog-status button{margin-left:auto}.catalog-ring{width:14px;height:14px;flex:none;border:1.6px solid var(--line);border-top-color:var(--ink);border-right-color:var(--ink);border-radius:50%;animation:credit-spin 1.6s linear infinite}@media(prefers-reduced-motion:reduce){.catalog-ring{animation:none}}.demo-catalog{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0}.demo-catalog small{width:100%}
+.build-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.build-tag{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:11px;line-height:16px;font-weight:500;color:var(--sub)}.build-tag.recommended{background:var(--soft);color:var(--ink)}
+.java-picker{display:grid;gap:10px}.java-picker>p{margin:0}.java-picker .pack-drop{min-height:74px}.java-picker>small:empty{display:none}.java-option:has(input:disabled){color:var(--sub);cursor:not-allowed}.java-option:has(input:disabled) strong{font-weight:500}
+.compat-choice>input[type=radio]{width:16px;height:16px;padding:0;margin:0;flex:none;accent-color:var(--ink)}.compat-choice>div{flex:1;min-width:0}.compat-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.compat-title label,.compat-choice .detail{cursor:pointer}.compat-choice:has(input:disabled) label{color:var(--sub);cursor:not-allowed}.compat-tag{font-size:11px;line-height:18px;border-radius:5px;padding:0 6px;border:1px solid currentColor;white-space:nowrap}.compat-tag.yellow{color:light-dark(#794c00,#ffd984);background:light-dark(#fff4cc,#382b14)}.compat-tag.red{color:light-dark(#962722,#ffada8);background:light-dark(#fff1ed,#3b2020)}
+.local-row{display:flex;align-items:center}.local-row>.local-detail{position:relative;min-width:0;flex:1}.local-copy{flex:1;min-width:0}.local-title{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px}.local-open{padding:0;text-align:left;overflow-wrap:anywhere;max-width:100%}.local-open::after{content:"";position:absolute;inset:0}.local-title .compat-tag{position:relative;z-index:1}.local-row .batch-check{flex:none}
+.java-info{position:relative}
+.file-state{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;border:1px solid currentColor;border-radius:5px;padding:0 6px;font-size:11px;line-height:18px}
+.file-state.missing{color:light-dark(#a12727,#ffabab);background:light-dark(#fff0f0,#381e20)}.file-state.ready{color:light-dark(#21633d,#93dbae);background:light-dark(#eaf6ee,#193325)}.supplement-row .file-state svg{width:12px;height:12px;color:inherit;stroke:currentColor}
+.file-toast{position:absolute;z-index:3;bottom:18px;left:16px;right:16px;padding:10px 14px;border-radius:9px;background:#272727;color:white;overflow-wrap:anywhere}.pack-drop+input+button{margin-top:10px}
+[data-a="chooseMissing"]{width:100%}
+</style>
+<div id="root"><p role="status">正在加载 Block 原型（需要联网访问 esm.sh）…</p></div>
+<script type="module">
+const root=document.querySelector('#root');
+try {
+const [React,DOM,{default:htm}]=await Promise.all([
+  import('https://esm.sh/react@19.2.0?target=es2022'),
+  import('https://esm.sh/react-dom@19.2.0/client?deps=react@19.2.0&target=es2022'),
+  import('https://esm.sh/htm@3.1.1?target=es2022')
+]);
+const html=htm.bind(React.createElement);
+const {useReducer,useState,useEffect,useLayoutEffect,useRef,Fragment}=React;
+const paths={game:'M6 7h12l3 9q1 4-3 2l-3-3H9l-3 3q-4 2-3-2Z M6 11h4m-2-2v4m7-2h.1m2 2h.1',pack:'m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5',folder:'M3 19V5h6l3 3h9v11Z',plus:'M12 4v16M4 12h16',next:'m9 5 7 7-7 7',check:'m4 12 5 5L20 6',down:'m5 9 7 7 7-7'};
+Object.assign(paths,{loader:'M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0Zm7 10v4',grid:'M3 3h7v7H3Zm11 0h7v7h-7ZM3 14h7v7H3Zm11 0h7v7h-7Z',files:'M8 3h8l4 4v12H8Zm7 1v5h5M4 8v14h11'});
+paths.missing='M5 5l14 14M19 5 5 19';
+paths.rename='m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z';
+paths.external='M14 3h7v7m0-7L10 14M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5';paths.person='M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-12 13a8 8 0 0 1 16 0';
+const games=[
+ {n:'山谷生存',sourcePath:'~/Games/.minecraft/versions/山谷生存',d:'1.21.1 · Fabric',mc:'1.21.1',modLoader:'Fabric Loader 0.16.10',mods:18,resources:[2,1,7],overrides:'不适用 · 引用已有目录',isolation:'隔离 · 独立游戏目录'},
+ {n:'原版世界',sourcePath:'~/Games/.minecraft',d:'1.20.4 · 原版',mc:'1.20.4',modLoader:'无（原版）',mods:0,resources:[1,0,0],overrides:'不适用 · 引用已有目录',isolation:'共享 · .minecraft'}];
+const packs=[
+ {n:'Create: Above and Beyond',publication:{site:'CurseForge',url:'https://www.curseforge.com/minecraft/modpacks/create-above-and-beyond',credit:'作者',by:'simibubi'},sourcePath:'~/Games/workshop.zip',importType:'CurseForge 整合包',d:'CurseForge · workshop.zip',mc:'1.16.5',modLoader:'Forge 36.2.20',mods:64,resources:[2,1,12],overrides:'13 个文件\nconfig/ · 12 个\noptions.txt',isolation:'隔离 · 新建游戏目录'},
+ {n:'Adrenaline',publication:{site:'Modrinth',url:'https://modrinth.com/modpack/adrenaline',credit:'项目团队',by:'SkywardMC'},sourcePath:'~/Games/adventure.mrpack',importType:'Modrinth 整合包',d:'Modrinth · adventure.mrpack',mc:'1.21.1',modLoader:'Fabric Loader 0.16.10',mods:12,resources:[1,0,2],overrides:'2 个文件\nconfig/ · 2 个',isolation:'隔离 · 新建游戏目录'}];
+
+const optionalMods=['小地图','物品检索'];
+games.push({...games[0],n:'冒险存档',mc:'1.18.2',d:'1.18.2 · Fabric'}, {...games[1],n:'经典世界',mc:'1.12.2',d:'1.12.2 · 原版'}, {...games[0],n:'缺少父版本的游戏',mc:'1.20.1',d:'缺少父版本 1.20.1'});
+const samples=Object.fromEntries([...games.map((x,i)=>['game'+i,x]),...packs.map((x,i)=>['pack'+i,x])]);
+const scenes={missing:[[],['pack0']],compatibility:[['game0','game2','game3','game4'],[]],mixed:[['game0','game1'],['pack0']],packs:[[],['pack0','pack1']],unknown:[['game0'],[]],none:[[],[]]};
+const modes={first:'首次设置 · 添加游戏',normal:'日常 · 添加游戏'};
+const sceneLabels={missing:'整合包下载后待补件',compatibility:'兼容风险、启动受限与缺失父版本',mixed:'已有游戏 + CurseForge 包',packs:'只有整合包',unknown:'游戏目录待确认',none:'没有发现内容'};
+
+// Small illustrative catalogs; the prototype does not fetch the live manifest.
+// Pinned from Mojang latest.release on 2026-11-27; no runtime catalog request.
+const QUICK_RELEASE='26.3';
+const versions={release:(QUICK_RELEASE+' 1.21.1 1.21 1.20.6 1.20.5 1.20.4 1.20.3 1.20.2 1.20.1 1.20 1.19.4 1.18.2 1.17.1 1.16.5 1.12.2 1.8.9').split(' '),snapshot:'24w33a 24w21b 24w21a 24w20a 24w19b 24w19a 24w18a 24w14a 24w13a 24w12a 24w11a 24w10a'.split(' ')};
+// Mojang version manifest releaseTime (UTC dates), embedded for this prototype.
+const releaseDates={[QUICK_RELEASE]:'2026-09-15',"1.21.1": "2024-08-08", "1.21": "2024-06-13", "1.20.6": "2024-04-29", "1.20.5": "2024-04-23", "1.20.4": "2023-12-07", "1.20.3": "2023-12-04", "1.20.2": "2023-09-20", "1.20.1": "2023-06-12", "1.20": "2023-06-02", "1.19.4": "2023-03-14", "1.18.2": "2022-02-28", "1.17.1": "2021-07-06", "1.16.5": "2021-01-14", "1.12.2": "2017-09-18", "1.8.9": "2015-12-03", "24w33a": "2024-08-15", "24w21b": "2024-05-22", "24w21a": "2024-05-22", "24w20a": "2024-05-15", "24w19b": "2024-05-10", "24w19a": "2024-05-10", "24w18a": "2024-05-03", "24w14a": "2024-04-03", "24w13a": "2024-03-27", "24w12a": "2024-03-20", "24w11a": "2024-03-14", "24w10a": "2024-03-06"};
+const versionKind=id=>versions.snapshot.includes(id)?'snapshot':'release', versionLabels={release:'正式版',snapshot:'快照版'};
+
+// Session-local fixture cache. A request only publishes to its own catalog key.
+function useDemoCatalog(key){
+ const cache=useRef(new Set()),[request,run]=useState({seq:0,fail:false}),[record,setRecord]=useState(null);
+ const load=(fail=false)=>run(prev=>({seq:prev.seq+1,fail,forKey:key}));
+ useLayoutEffect(()=>{
+   if(!key){setRecord(null);return}
+   const failed=request.fail&&request.forKey===key;
+   setRecord({key,phase:'loading'});
+   const timer=setTimeout(()=>{if(!failed)cache.current.add(key);setRecord({key,phase:failed?'failed':'ready'})},1500);
+   return ()=>clearTimeout(timer);
+ },[key,request]);
+ return {key,phase:key?(record?.key===key?record.phase:'loading'):'idle',available:!key||cache.current.has(key),load};
+}
+function CatalogStatus({catalog,subject}){
+ if(catalog.phase==='loading')return html`<div className="catalog-status" role="status"><i className="catalog-ring" aria-hidden="true"></i>${catalog.available?'正在更新版本列表…':`正在获取${subject}…`}</div>`;
+ if(catalog.phase==='failed')return html`<div className="catalog-status"><span role="status">${catalog.available?'更新失败，仍可使用已有列表。':'版本列表加载失败。'}</span>${button('retryCatalog','重试',()=>catalog.load(),'ghost')}</div>`;
+ return null;
+}
+
+
+// Example hosts, not detection of the browser's machine. Block requires guest JVM and native libraries to share the execution target.
+const hosts={linux64:['Linux x86_64','Linux','x64'],win11:['Windows 11 ARM64','Windows','arm'],win10:['Windows 10 ARM64','Windows','arm','Windows 10 on Arm 仅内置 x86（32 位）转译，不支持通用 x64 应用转译。'],linuxArm:['Linux ARM64','Linux','arm'],macArm:['macOS ARM64（11–27）','macOS','arm','运行 AMD64 应用需要 Rosetta 2。如果尚未安装，Block 会尝试引导您安装。请阅读并同意用户协议后，手动点击「安装」。未来的 macOS 版本可能不再支持这种运行方式。'],macFuture:['macOS ARM64（28 起政策预览）','macOS','arm']};
+const host=s=>hosts[s.host]??hosts.linux64;
+const cmsg=(level,reason,advice,translationNote=false)=>({level,reason,advice,translationNote});
+// ARM64 support cutoffs: Mojang Java release notes (1.19, 23w16a, 1.20) + index releaseTime.
+const armSupportSince={macOS:'2022-06-07',Windows:'2023-04-20'};
+function needsTranslation(s,id){const [,os,arch]=host(s),date=releaseDates[id],since=armSupportSince[os];return arch==='arm'&&!!date&&!!since&&date<since}
+const mcRoute=(s,id)=>needsTranslation(s,id)&&['win11','macArm'].includes(s.host)?'x64':host(s)[2];
+const javaMC=s=>(s.page==='java'?s.javaOrigin:s.page)==='new'?s.draft.version:(samples[s.item]??s.local)?.mc;
+const archName=a=>a==='arm'?'ARM64':'AMD64';
+function mcStatus(s,id){const [,os,arch]=host(s);if(!id||arch!=='arm')return null;
+ if(needsTranslation(s,id)){
+   if(s.host==='win11')return cmsg('yellow','这个版本不支持 Windows ARM64 原生运行，必须通过 x64 转译运行。','请选择 AMD64 版 Java。');
+   if(s.host==='macArm')return cmsg('yellow','这个版本不支持 Apple 芯片原生运行，必须通过 Rosetta 2 运行。','请选择 AMD64 版 Java。',true);
+   if(s.host==='macFuture')return cmsg('red','这个版本需要 AMD64 转译，但当前系统没有可用的通用 Rosetta 运行方式。','请选择支持 Apple 芯片的较新版本。');
+ }
+ if(s.host==='win10'&&javaNeed(id)===8)return cmsg('red','这个 Minecraft 版本需要 Java 8，Block 在 Windows 10 ARM64 上不支持这类版本。','请选择使用较新 Java 的 Minecraft 版本。');
+ if(releaseDates[id]&&releaseDates[id]<=releaseDates['1.12.2'])return cmsg('red','这个版本使用 LWJGL 2，没有 ARM64 版游戏本地库，不能以 ARM64 方式运行。','请选择支持 ARM64 的较新版本。');
+ const since=armSupportSince[os],date=releaseDates[id];if(since&&date&&date>=since)return null;
+ return cmsg('yellow','Mojang 未明确支持这个版本在当前平台原生运行。','Block 会尝试适配游戏所需的 LWJGL 本地库，但不能保证游戏正常运行。');}
+const jArch=a=>/^(arm64|aarch64)$/i.test(a)?'arm':/^(x86_64|amd64|x64)$/i.test(a)?'x64':/^(x86|i[3-6]86)$/i.test(a)?'x86':null;
+const jOs=o=>/^(macos|darwin|mac os x)$/i.test(o)?'macOS':/^windows/i.test(o)?'Windows':/^linux$/i.test(o)?'Linux':null;
+function runtimeStatus(s,j,n,mc=javaMC(s)){const [,os]=host(s),arch=mcRoute(s,mc);const why=!n?'尚未识别游戏所需的 Java 版本':j?.unverifiedExe?'仅收到可执行文件，无法验证版本和架构':(!j?.version||!j.bin||!jOs(j.os)||!jArch(j.arch))?'运行时元数据不完整，无法确认平台与架构':null;
+ if(why)return cmsg('red',why,!n?'请先确认 Minecraft 版本，再选择 Java。':'请提供包含 release 与 bin/java 的完整安装目录。');
+ const major=Number(j.version.replace(/^1\./,'').split(/[.+_-]/)[0]);if(major!==n)return cmsg('red',`这款游戏需要 Java ${n}，不能使用 Java ${major}。`);
+ if(jOs(j.os)!==os)return cmsg('red',`这是 ${jOs(j.os)} 版 Java，不能在 ${os} 上运行。`,`请选择 ${os} 版 Java ${n}。`);
+ if(s.host==='macArm'&&jArch(j.arch)==='x64')return cmsg('yellow','这份 AMD64 版 Java 需要通过 Rosetta 2 运行。','你可以继续选择这份 Java。',true);
+ if(jArch(j.arch)!==arch)return cmsg('red',`所选 Java 的架构是 ${j.arch}，与当前游戏使用的 ${arch==='arm'?'ARM64':'x64'} 架构不同。`,'请选择与游戏架构一致的 Java。',s.host==='win10'&&jArch(j.arch)==='x64');
+ return null;}
+function autoStatus(s,n){if(s.host==='win10'&&n===8)return cmsg('red','没有可供自动下载的 Windows ARM64 版 Java 8。','请选择使用较新 Java 的 Minecraft 版本。');return null;}
+function CompatChoice({s,send,id,group,title,sub,selected,onSelect,issue}){const rid='choice-'+group+'-'+id,bid='why-'+group+'-'+id;return html`<div className="row compat-choice" key=${id}><input id=${rid} type="radio" name=${group} value=${id} checked=${selected} disabled=${issue?.level==='red'} onChange=${onSelect}/><div><div className="compat-title"><label htmlFor=${rid}><strong>${title}</strong></label>${issue&&html`<button type="button" className=${'compat-tag '+issue.level} data-a=${bid} aria-label=${title+'：'+(issue.level==='red'?'不兼容':'兼容风险')+'，查看原因'} onClick=${()=>send({type:'explainCompat',detail:{...issue,title,bid}})}>${issue.level==='red'?'不兼容':'兼容风险'} ›</button>`}</div><label className="detail" htmlFor=${rid}>${sub}</label></div></div>`}
+
+function VersionPage({s,send,catalog}){
+ const [tab,setTab]=useState(()=>versionKind(s.draft.version)),[search,setSearch]=useState('');
+ const list=useRef(null),q=search.trim().toLowerCase(),other=tab==='release'?'snapshot':'release';
+ const matches=versions[tab].filter(v=>v.includes(q)).sort((a,b)=>Number(b===q)-Number(a===q));
+ const recent=q?[]:s.recent.filter(v=>versions[tab].includes(v)),rest=matches.filter(v=>!recent.includes(v));
+ useLayoutEffect(()=>{if(list.current)list.current.scrollTop=0},[tab,q]);
+ useEffect(()=>{const radio=list.current?.querySelector('input:checked');radio?.scrollIntoView({block:'nearest'})},[]);
+ const section=(label,items)=>items.length?html`<section>${label&&html`<h3>${label}</h3>`}<div className="group">${items.map(id=>html`<${CompatChoice} key=${id} s=${s} send=${send} id=${id} group="mc-version" title=${id} sub=${'发布于 '+releaseDates[id]} selected=${s.versionChoice===id} onSelect=${()=>send({type:'chooseVersion',id})} issue=${mcStatus(s,id)}/>` )}</div></section>`:null;
+ function changeTab(to,focus=false){setTab(to);if(focus)document.getElementById('vtab-'+to)?.focus()}
+ return html`<div className="version-layout"><h2 tabIndex=-1>选择 Minecraft 版本</h2><div className="version-tabs" role="tablist" aria-label="版本类型">${Object.keys(versions).map(t=>html`<button key=${t} id=${'vtab-'+t} role="tab" aria-controls="version-panel" aria-selected=${t===tab} tabIndex=${t===tab?0:-1} onClick=${()=>changeTab(t)} onKeyDown=${e=>{const next={ArrowRight:other,ArrowLeft:other,Home:'release',End:'snapshot'}[e.key];if(next){e.preventDefault();changeTab(next,true)}}}>${versionLabels[t]}</button>`)}</div><div className="version-search"><${Icon} id="search"/><input type="search" aria-label="搜索版本号" placeholder="搜索版本号，例如 1.20.1" value=${search} onChange=${e=>setSearch(e.target.value)}/></div><div id="version-panel" role="tabpanel" aria-labelledby=${'vtab-'+tab} ref=${list}><${CatalogStatus} catalog=${catalog} subject=" Minecraft 版本"/>${catalog.available&&html`<${Fragment}>${section('最近使用',recent)}${section(q?'搜索结果':null,rest)}${matches.length===0&&html`<p className="note">没有匹配的${versionLabels[tab]}。</p>`}${q&&versions[other].includes(q)&&button('switchKind','在'+versionLabels[other]+'中查看',()=>changeTab(other,true),'ghost')}</${Fragment}>`}</div></div>`;
+}
+
+
+// Illustrative local catalog only. Empty means no build in this prototype's data.
+const loaderKinds=['原版','NeoForge','Fabric','Forge','Quilt'];
+const loaderCatalog={
+ '1.21.1':{Fabric:[['0.16.10',true],['0.16.9',true],['0.16.8',true]],NeoForge:[['21.1.80',true],['21.1.1-beta',false]],Forge:[['52.1.21',true],['52.1.20',true,true],['52.0.16',true]],Quilt:[['0.27.1',true],['0.27.0-beta.1',false]]},
+ '1.20.1':{Fabric:[['0.16.10',true],['0.15.11',true]],Forge:[['47.4.29',true],['47.4.28',true,true],['47.2.0',true]],Quilt:[['0.27.1',true]]},
+ '1.20.4':{Fabric:[['0.15.11',true]],NeoForge:[['20.4.237',true]]},
+ '1.16.5':{Forge:[['36.2.42',true],['36.2.34',true,true],['36.2.20',true]]}
+};
+const loaderBuilds=(mc,kind)=>loaderCatalog[mc]?.[kind]??[];
+const validLoader=(mc,kind,build)=>kind==='原版'||loaderBuilds(mc,kind).some(([v])=>v===build);
+function LoaderKindSelect({value,choose}){
+ const [open,setOpen]=useState(false),[active,setActive]=useState(0),root=useRef(null),trigger=useRef(null);
+ const start=()=>{setActive(loaderKinds.indexOf(value));setOpen(true)},commit=i=>{if(loaderKinds[i]!==value)choose(loaderKinds[i]);setOpen(false);trigger.current.focus()};
+ useEffect(()=>{if(!open)return;const outside=e=>{if(!root.current?.contains(e.target))setOpen(false)};document.addEventListener('pointerdown',outside,true);return ()=>document.removeEventListener('pointerdown',outside,true)},[open]);
+ function keys(e){
+   if(e.key==='Tab'){setOpen(false);return}
+   if(!['ArrowDown','ArrowUp','Enter',' ','Escape','Home','End'].includes(e.key))return;
+   if(!open){if(['ArrowDown','ArrowUp','Enter',' '].includes(e.key)){e.preventDefault();start()}return}
+   e.preventDefault();e.stopPropagation();
+   if(e.key==='Escape')setOpen(false);
+   else if(e.key==='Enter'||e.key===' ')commit(active);
+   else setActive(e.key==='Home'?0:e.key==='End'?loaderKinds.length-1:Math.max(0,Math.min(loaderKinds.length-1,active+(e.key==='ArrowDown'?1:-1))));
+ }
+ return html`<div ref=${root} className="field kind-select"><span id="loaderKindLabel">加载器类型</span><button ref=${trigger} id="loaderKind" className="kind-trigger" role="combobox" aria-labelledby="loaderKindLabel" aria-haspopup="listbox" aria-expanded=${open} aria-controls=${open?'loaderKinds':undefined} aria-activedescendant=${open?'loaderOption'+active:undefined} onKeyDown=${keys} onBlur=${()=>setOpen(false)} onClick=${()=>open?setOpen(false):start()}>${value}<${Icon} id="down"/></button>
+ ${open&&html`<div className="kind-popup" role="listbox" id="loaderKinds" aria-labelledby="loaderKindLabel">${loaderKinds.map((k,i)=>html`<div key=${k} id=${'loaderOption'+i} role="option" aria-selected=${k===value} className=${'kind-option'+(i===active?' active':'')} onPointerMove=${()=>setActive(i)} onMouseDown=${e=>e.preventDefault()} onClick=${()=>commit(i)}>${k}${k===value&&html`<${Icon} id="check"/>`}</div>`)}</div>`}</div>`;
+}
+function LoaderPage({s,send,catalog:request}){
+ const {kind,build}=s.loaderChoice,mc=s.draft.version,[query,setQuery]=useState('');
+ const catalog=loaderBuilds(mc,kind),filtered=catalog.filter(([v])=>v.toLowerCase().includes(query.trim().toLowerCase()));
+ return html`<div className="version-layout loader-layout"><div><h2 tabIndex=-1>选择 Mod 加载器</h2><p>适用于 Minecraft ${mc}</p></div>
+ <${LoaderKindSelect} value=${kind} choose=${next=>{setQuery('');send({type:'loaderKind',kind:next})}}/>
+ ${kind==='原版'?html`<p className="note">不使用 Mod 加载器。</p>`:html`<${Fragment}><div className="version-search"><${Icon} id="search"/><input type="search" aria-label="搜索加载器版本" placeholder="搜索加载器版本" value=${query} onChange=${e=>setQuery(e.target.value)}/></div><div className="loader-builds" key=${kind}><${CatalogStatus} catalog=${request} subject=${`适用于 Minecraft ${mc} 的 ${kind} 版本`}/>${request.available&&(filtered.length?html`<div className="group">${filtered.map(([v,stable,recommended])=>html`<label key=${v} className="row version-choice"><input type="radio" name="loader-build" value=${v} checked=${build===v} onChange=${()=>send({type:'loaderBuild',build:v})}/><span><strong className="build-title">${v}${v===catalog[0]?.[0]&&html`<small className="build-tag">最新版</small>`}${recommended&&html`<small className="build-tag recommended">推荐</small>`}</strong><small className="detail">${stable?'稳定版':'预览版'}</small></span></label>`)}</div>`:html`<p className="note" role="status">${catalog.length?'没有匹配的版本，请尝试其他版本号。':`未找到适用于 Minecraft ${mc} 的 ${kind} 版本。`}</p>`)}</div></${Fragment}>`}</div>`;
+}
+
+
+// This preview simulates a Linux x86_64 target; never run a selected executable.
+const AUTO_JAVA='让 Block 自动选择 Java';
+const javaSamples=[{id:'temurin21',name:'Eclipse Temurin',version:'21.0.8',arch:'x86_64',os:'Linux',bin:true},{id:'zulu17',name:'Azul Zulu',version:'17.0.16',arch:'aarch64',os:'Linux',bin:true},{id:'legacy',name:'OpenJDK',version:'1.8.0',arch:'x86_64',os:'Linux',bin:true}];
+// Bundled Mojang version metadata for the sample catalog; no lookup at render time.
+const javaTargets=Object.fromEntries([
+ ['java-runtime-epsilon',25,'26.3'],
+ ['java-runtime-delta',21,'1.21.1 1.21 1.20.6 1.20.5 24w33a 24w21b 24w21a 24w20a 24w19b 24w19a 24w18a 24w14a'],
+ ['java-runtime-gamma',17,'1.20.4 1.20.3 1.20.2 1.20.1 1.20 1.19.4 24w13a 24w12a 24w11a 24w10a'],
+ ['java-runtime-beta',17,'1.18.2'],
+ ['java-runtime-alpha',16,'1.17.1'],
+ ['jre-legacy',8,'1.16.5 1.12.2 1.8.9']
+].flatMap(([component,major,ids])=>ids.split(' ').map(id=>[id,{component,major}])));
+const javaNeed=mc=>javaTargets[mc]?.major??null;
+function javaReason(j,n,s,mc=javaMC(s)){const issue=runtimeStatus(s,j,n,mc);return issue?.level==='red'?issue.reason:''}
+const javaEntries=s=>[...s.javaLocal,...(host(s)[2]==='arm'?[{id:'native21',name:'Eclipse Temurin',version:'21.0.8',arch:'aarch64',os:host(s)[1],bin:true},{id:'guest64',name:'OpenJDK（x64）',version:'21.0.8',arch:'x86_64',os:host(s)[1],bin:true},{id:'guest32',name:'OpenJDK（x86）',version:'21.0.8',arch:'x86',os:host(s)[1],bin:true}]:[]),...javaSamples];
+const chosenJava=(s,review)=>review?s.prefs[s.item]?.java??'auto':s.draft.java??'auto';
+// Resolve once by the same rules for the picker, the summary and final preparation.
+function autoJavaPlan(s,mc){
+ const target=javaTargets[mc],os=host(s)[1],route=mcRoute(s,mc),arch=archName(route);
+ if(!target)return {text:'确认游戏版本后选择 Java'};
+ const n=target.major,blocked=autoStatus(s,n);if(blocked)return {issue:blocked,text:blocked.reason};
+ const key=[os,arch,target.component,n].join(':'),place=`${os} ${arch}`;
+ const installed=javaEntries(s).filter(j=>jArch(j.arch)===route&&!javaReason(j,n,s,mc));
+ installed.sort((a,b)=>b.version.localeCompare(a.version,'en',{numeric:true})||a.name.localeCompare(b.name));
+ const best=installed[0],cached=s.javaCached.includes(key),reuse=!!best||cached;
+ const runtime=best?`${best.name} ${best.version}`:`Mojang Java ${n} · ${target.component}`;
+ const issue=best?runtimeStatus(s,best,n,mc):s.host==='macArm'&&route==='x64'?runtimeStatus(s,{version:String(n),arch:route,os,bin:true},n,mc):null;
+ return {key,n,arch,reuse,issue,text:`${reuse?'使用':'下载'} ${runtime} · ${place}`};
+}
+function javaSummary(s,review){const mc=review?(samples[s.item]??s.local)?.mc:s.draft.version,n=javaNeed(mc),id=chosenJava(s,review),j=javaEntries(s).find(x=>x.id===id);return id==='auto'?autoJavaPlan(s,mc).text:j?`${j.name} ${j.version} · ${javaReason(j,n,s)||j.arch}`:'请选择运行时'}
+function JavaPage({s,send}){
+ const [query,setQuery]=useState(''),[msg,setMsg]=useState(''),[active,setActive]=useState(false),input=useRef(null),zone=useRef(null),alive=useRef(true),serial=useRef(0);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
+ const n=javaNeed(s.javaOrigin==='new'?s.draft.version:(samples[s.item]??s.local)?.mc),items=javaEntries(s).filter(j=>(j.name+' '+j.version+' '+j.arch+' '+(j.dir??'')).toLowerCase().includes(query.toLowerCase().trim()));
+ async function add(dir,release,bin,ticket){let raw='';if(release&&release.size<=65536)raw=await release.text();if(!alive.current||ticket!==serial.current)return;const field=k=>raw.match(new RegExp('^'+k+'="?([^"\\r\\n]+)"?$','m'))?.[1]??'';const item={id:'dir:'+crypto.randomUUID(),name:field('IMPLEMENTOR')||dir,dir,version:field('JAVA_VERSION'),arch:field('OS_ARCH'),os:field('OS_NAME'),bin};send({type:'registerJava',item});setQuery('');setMsg(javaReason(item,n,s)?'目录已列出，不能使用的原因见下方。':'目录已列出，可以选择此运行时。')}
+ async function fromFiles(files){const ticket=++serial.current;const first=files[0]?.webkitRelativePath;if(!first){setMsg('未获取到目录，请选择 Java 安装文件夹。');return}const dir=first.split('/')[0],entries=new Map(Array.from(files,f=>[f.webkitRelativePath.slice(dir.length+1),f]));await add(dir,entries.get('release'),entries.has('bin/java')||entries.has('bin/java.exe'),ticket)}
+ function over(e){if(Array.from(e.dataTransfer.types).includes('Files')){e.preventDefault();setActive(zone.current.contains(e.target));e.dataTransfer.dropEffect=zone.current.contains(e.target)?'copy':'none'}}
+ async function drop(e){
+   e.preventDefault();setActive(false);if(!zone.current.contains(e.target))return;
+   const ticket=++serial.current,dt=e.dataTransfer,items=Array.from(dt.items??[]).filter(i=>i.kind==='file'),file=items[0]?.getAsFile?.()??dt.files?.[0],entry=items[0]?.webkitGetAsEntry?.();
+   if((items.length||dt.files?.length)!==1){setMsg('请每次拖入一个 Java 文件夹或可执行文件。');return}
+   const get=(dir,path)=>new Promise(resolve=>dir.getFile(path,{},f=>f.file(resolve,()=>resolve(null)),()=>resolve(null)));
+   try{
+     if(entry?.isDirectory){const [release,exe,win]=await Promise.all(['release','bin/java','bin/java.exe'].map(p=>get(entry,p)));await add(entry.name,release,!!(exe||win),ticket);return}
+     const name=file?.name??entry?.name??'';if(!/^(java|java\.exe)$/i.test(name)){setMsg('请选择 java、java.exe 或 Java 安装文件夹。');return}
+     // Only inspect parent metadata if the browser already grants access; never execute the file.
+     const parent=node=>new Promise(resolve=>node?.getParent?node.getParent(resolve,()=>resolve(null)):resolve(null));
+     const bin=await parent(entry),home=bin?.name==='bin'?await parent(bin):null;
+     const release=home?.isDirectory?await get(home,'release'):null;
+     if(release){await add(home.name,release,true,ticket);return}
+     if(!alive.current||ticket!==serial.current)return;
+     send({type:'registerJava',item:{id:'exe:'+crypto.randomUUID(),name,unverifiedExe:true}});setQuery('');setMsg('已收到 '+name+'。请添加其安装文件夹以读取运行时信息。');
+   }catch{if(alive.current&&ticket===serial.current)setMsg('无法读取此运行时，请使用「手动添加 Java 文件夹」。')}
+ }
+ const option=(id,title,sub,issue)=>html`<${CompatChoice} key=${id} s=${s} send=${send} id=${id} group="java-runtime" title=${title} sub=${sub} issue=${issue} selected=${s.javaChoice===id} onSelect=${()=>send({type:'chooseJava',id})}/>`;
+ return html`<div className="java-picker" onDragOver=${over} onDrop=${drop}><h2 tabIndex=-1>选择 Java 运行时</h2><p>${n?'需要 Java '+n:'待识别所需 Java 版本'} · ${host(s)[0]}</p><div ref=${zone} className=${'pack-drop'+(active?' active':'')} onDragLeave=${e=>{if(!e.currentTarget.contains(e.relatedTarget))setActive(false)}}><${Icon} id="folder"/><strong>拖入 Java 文件夹或可执行文件</strong><small>支持 Java 安装目录、java 或 java.exe</small></div>${button('browseJava','手动添加 Java 文件夹',()=>input.current.click(),'primary')}<div className="version-search"><${Icon} id="search"/><input type="search" aria-label="搜索 Java" placeholder="搜索发行版、版本或文件夹" value=${query} onChange=${e=>setQuery(e.target.value)}/></div><input className="file" id="javaDir" ref=${input} type="file" webkitdirectory="" onChange=${async e=>{const el=e.target;try{if(el.files.length)await fromFiles(el.files)}catch{if(alive.current)setMsg('无法读取所选文件夹。')}el.value=''}}/><small role="status">${msg}</small><${ActionMenuList}>${option('auto',AUTO_JAVA,autoJavaPlan(s,javaMC(s)).text,autoStatus(s,n))}${items.map(j=>{const why=javaReason(j,n,s);return option(j.id,j.name+' '+(j.version||''),why||`${j.os} · ${j.arch}${j.dir?' · '+j.dir:''}`,runtimeStatus(s,j,n))})}</${ActionMenuList}>${!items.length&&html`<p>没有匹配的本机运行时。</p>`}</div>`
+}
+function importBlocked(s,id){const mc=(samples[id]??s.local)?.mc,n=javaNeed(mc),choice=s.prefs[id]?.java??'auto';return mcStatus(s,mc)?.level==='red'||(choice==='auto'?autoStatus(s,n):runtimeStatus(s,javaEntries(s).find(x=>x.id===choice),n,mc))?.level==='red'}
+function javaWork(s){let tasks=[];const quick=s.quick;const add=(mc,id)=>{if(id!=='auto')return;const plan=autoJavaPlan(s,mc);if(plan.key&&!tasks.some(x=>x.key===plan.key))tasks.push(plan)};if(quick||s.page==='batch'){(quick?scenes[s.scene][0]:s.checked).forEach(id=>add(samples[id].mc,s.prefs[id]?.java??'auto'))}else if(s.page==='new')add(s.draft.version,chosenJava(s,false));else if(s.page==='review')add((samples[s.item]??s.local)?.mc,chosenJava(s,true));return tasks}
+
+
+// Local fixture JSONs are parsed once per source revision, including parent profiles.
+function localScan(id,changed=false){const mc=samples[id].mc,leaf='profile-'+id,docs=new Map([[leaf,JSON.stringify({id:leaf,inheritsFrom:mc})]]);if(id!=='game4'&&!changed)docs.set(mc,JSON.stringify({id:mc,javaVersion:{majorVersion:javaNeed(mc)}}));const seen=new Set();let current=leaf;while(current&&!seen.has(current)){seen.add(current);const raw=docs.get(current);if(!raw)return {error:'缺少父版本 '+current+'，请在原启动器补全后重新扫描。'};const doc=JSON.parse(raw);if(!doc.inheritsFrom)return {mc:doc.id};current=doc.inheritsFrom}return {error:'版本继承关系无效。'}}
+function localIssue(s,id){const info=s.scans[id];if(info?.error)return {level:'invalid',reason:info.error};if(!info)return null;const n=javaNeed(info.mc),chosen=s.prefs[id]?.java??'auto';return mcStatus(s,info.mc)??(chosen==='auto'?autoStatus(s,n):runtimeStatus(s,javaEntries(s).find(j=>j.id===chosen),n,info.mc));}
+const issueName=i=>({red:'无法启动',yellow:'兼容风险',invalid:'未能检查'})[i.level];
+const eligible=(s,id)=>!!policy(s,id)&&!s.scans[id]?.error;
+function localRow(s,send,id,batch=false){const it=samples[id],issue=localIssue(s,id),bid='why-existing-'+id;
+ return html`<div key=${id} className=${batch?'batch-row local-row':'local-row'}>${batch&&html`<label className="batch-check"><input type="checkbox" data-batch=${id.slice(4)} aria-label=${'选择'+it.n} checked=${s.checked.includes(id)} disabled=${!eligible(s,id)} onChange=${()=>send({type:'toggle',id})}/></label>`}<div className="row local-detail">${!batch&&html`<${Icon} id="game"/>`}<div className="local-copy"><div className="local-title"><button className="local-open" data-a=${id} onClick=${()=>send({type:'review',id})}><strong>${it.n}</strong></button>${issue&&html`<button className=${'compat-tag '+(issue.level==='yellow'?'yellow':'red')} data-a=${bid} aria-label=${it.n+'：'+issueName(issue)+'，查看原因'} onClick=${()=>send({type:'explainCompat',detail:{...issue,title:it.n,bid,importIssue:true}})}>${issueName(issue)} ›</button>`}</div><small className="detail">${policy(s,id)?it.d:'需确认游戏目录'}</small></div><${Icon} id="next" cls="end"/></div></div>`}
+function precheck(s,ids,confirmed=false){const scans={...s.scans};if(s.changedId)scans[s.changedId]=localScan(s.changedId,true);const next={...s,scans,changedId:null},issues=ids.map(id=>({id,issue:localIssue(next,id)})).filter(x=>x.issue);if(!ids.length)return s;if(ids.some(id=>!eligible(next,id))||issues.length&&!confirmed||s.changedId)return {...next,gate:{ids,issues},focus:''};const locked=issues.filter(x=>x.issue.level==='red').map(x=>samples[x.id].n);return {...next,page:'overview',gate:null,quick:false,item:null,javaStep:0,javaWork:ids.filter(id=>localIssue(next,id)?.level!=='red').flatMap(id=>javaWork({...next,quick:false,page:'review',item:id})).filter((v,i,arr)=>arr.findIndex(w=>w.key===v.key)===i),pending:'已添加：'+ids.map(id=>samples[id].n).join('、')+(locked.length?'；当前无法启动：'+locked.join('、'):'')};}
+function GateList({s}){return html`<${Fragment}><p>本次将添加 ${s.gate.ids.length} 个游戏。请先查看以下情况。</p><${ActionMenuList}>${s.gate.issues.map(({id,issue})=>row('gate-'+id,'game',samples[id].n+' · '+issueName(issue),issue.reason))}</${ActionMenuList}>${s.gate.issues.some(x=>x.issue.level==='red')&&html`<p className="note">无法启动的游戏只添加到游戏库。确认不会解除启动限制。</p>`}</${Fragment}>`}
+
+const requiredDemoFiles=[
+ {
+  "name": "lantern-1.2.jar",
+  "detail": "Mod · Lantern 1.2",
+  "sha": "0430024d0c4bbd99eeafd84e6c6b247c5794483310aba8a978d0aa86b3b52d86",
+  "demo": "UEsDBBQAAAAAAAAAIQC0VtsIKAAAACgAAAALAAAAZXhhbXBsZS50eHRCbG9jayBVSSBwcm90b3R5cGUgZml4dHVyZTogTGFudGVybiAxLjIKUEsBAhQDFAAAAAAAAAAhALRW2wgoAAAAKAAAAAsAAAAAAAAAAAAAAIABAAAAAGV4YW1wbGUudHh0UEsFBgAAAAABAAEAOQAAAFEAAAAAAA=="
+ },
+ {
+  "name": "waypoints-2.0.jar",
+  "detail": "Mod · Waypoints 2.0",
+  "sha": "048ae55bec86bc4dd46406e71a9efbe9bc0c96c3b97d898160a49fd80310f558",
+  "demo": "UEsDBBQAAAAAAAAAIQA/UPGxKgAAACoAAAALAAAAZXhhbXBsZS50eHRCbG9jayBVSSBwcm90b3R5cGUgZml4dHVyZTogV2F5cG9pbnRzIDIuMApQSwECFAMUAAAAAAAAACEAP1DxsSoAAAAqAAAACwAAAAAAAAAAAAAAgAEAAAAAZXhhbXBsZS50eHRQSwUGAAAAAAEAAQA5AAAAUwAAAAAA"
+ }
+];
+function initial(mode='first',scene='mixed',platform='linux64'){
+ const quick=mode==='first'&&scenes[scene][0].length>0;
+ return {tasks:[],taskId:null,mode,scene,scans:Object.fromEntries(scenes[scene][0].map(id=>[id,localScan(id)])),changedId:null,gate:null,host:platform,compat:null,page:quick?'overview':'start',quick,javaLocal:[],javaCached:[],javaWork:[],javaStep:0,recent:[],versionChoice:null,loaderChoice:null,pending:null,item:null,source:null,local:null,edit:null,checked:[],prefs:{},result:'',focus:'',draft:{name:'我的游戏',version:'1.21.1',loader:'原版',mode:'isolated',optFile:''}};
+}
+function reducer(s,a){
+ if(s.pending&&!['committed','javaTick'].includes(a.type))return s;
+ switch(a.type){
+ case 'reset':return {...initial(a.mode??s.mode,a.scene??s.scene,s.host),recent:s.recent};
+ case 'host':return {...s,host:a.value,gate:null,compat:null,focus:''};
+ case 'explainCompat':return {...s,compat:a.detail,focus:''};
+ case 'closeCompat':return {...s,compat:null,focus:s.compat.bid};
+ case 'go':return {...s,gate:null,page:a.page,quick:false,edit:null,item:null,focus:a.focus??'',checked:a.page==='batch'&&a.fresh?scenes[s.scene][0].filter(id=>eligible(s,id)):s.checked};
+ case 'quickConfig':return {...s,page:'new',focus:'',draft:{name:'我的游戏',version:QUICK_RELEASE,loader:'原版',mode:'isolated',optFile:''}};
+ case 'openJava':return {...s,javaOrigin:s.page,javaChoice:chosenJava(s,s.page==='review'),page:'java',focus:''};
+ case 'registerJava':return {...s,javaLocal:[a.item,...s.javaLocal]};
+ case 'chooseJava':return {...s,javaChoice:a.id};
+ case 'backJava':case 'useJava':return {...s,page:s.javaOrigin,focus:'edit-java',...(a.type==='useJava'?(s.javaOrigin==='new'?{draft:{...s.draft,java:s.javaChoice}}:{prefs:{...s.prefs,[s.item]:{...s.prefs[s.item],java:s.javaChoice}}}):{})};
+ case 'javaTick':return {...s,javaStep:s.javaStep+1};
+ case 'openOpt':return allowsOptiFine(s.draft.loader)?{...s,page:'optifine',optFile:s.draft.optFile,focus:''}:s;
+ case 'optFile':return {...s,optFile:a.file};
+ case 'applyOpt':return {...s,page:'new',draft:{...s.draft,optFile:s.optFile},focus:'edit-opt'};
+ case 'openVersions':return {...s,page:'versions',versionChoice:s.draft.version,focus:''};
+ case 'sourceChanged':return {...s,changedId:a.id};
+ case 'precheck':return precheck(s,a.ids);
+ case 'ackGate':return s.gate?precheck(s,s.gate.ids,true):s;
+ case 'cancelGate':return {...s,gate:null,checked:s.checked.filter(id=>eligible(s,id)),focus:s.quick?'quick':s.page==='batch'?'confirmBatch':'addOne'};
+ case 'chooseVersion':return mcStatus(s,a.id)?.level==='red'?s:{...s,versionChoice:a.id};
+ case 'useVersion':{if(mcStatus(s,s.versionChoice)?.level==='red')return s;const [kind,build]=s.draft.loader.split(' ');return {...s,page:'new',draft:{...s.draft,version:s.versionChoice,optFile:s.versionChoice===s.draft.version?s.draft.optFile:'',loader:validLoader(s.versionChoice,kind,build)?s.draft.loader:kind},focus:'edit-version',versionChoice:null}}
+ case 'openLoaders':{const [kind,build='']=s.draft.loader.split(' ');return {...s,page:'loaders',loaderChoice:{kind,build},focus:''}}
+ case 'loaderKind':{const [savedKind,savedBuild='']=s.draft.loader.split(' ');return {...s,loaderChoice:{kind:a.kind,build:a.kind===savedKind?savedBuild:''}}}
+ case 'loaderBuild':return {...s,loaderChoice:{...s.loaderChoice,build:a.build}};
+ case 'useLoader':{const {kind,build}=s.loaderChoice;if(!validLoader(s.draft.version,kind,build))return s;return {...s,page:'new',loaderChoice:null,draft:{...s.draft,loader:[kind,build].filter(Boolean).join(' '),optFile:s.draft.loader===[kind,build].filter(Boolean).join(' ')?s.draft.optFile:''},focus:'edit-loader'}}
+ case 'review':return {...s,page:s.quick?'overview':'review',source:s.quick?'quick':s.page,item:a.id,local:a.local??s.local,prefs:a.local?{...s.prefs,local:{}}:s.prefs,focus:''};
+ case 'return':return {...s,page:s.quick?'overview':s.source,item:null,focus:s.item==='local'?'browse':s.item};
+ case 'edit':return {...s,edit:a.key,focus:''};
+ case 'close':return {...s,edit:null,focus:'edit-'+s.edit};
+ case 'apply':return {...s,edit:null,focus:'edit-'+s.edit,...(s.page==='new'?{draft:{...s.draft,[s.edit]:a.value}}:{prefs:{...s.prefs,[s.item]:{...s.prefs[s.item],[s.edit]:a.value}}})};
+ case 'toggle':return {...s,checked:s.checked.includes(a.id)?s.checked.filter(k=>k!==a.id):[...s.checked,a.id]};
+ case 'fileAccepted':return {...s,tasks:s.tasks.map(t=>t.id===a.id&&!t.accepted.includes(a.hash)?{...t,accepted:[...t.accepted,a.hash]}:t)};
+ case 'openTask':return {...s,page:'supplement',taskId:a.id,focus:''};
+ case 'exit':if(s.quick||s.edit||s.page==='overview')return s;return {...initial(s.mode,s.scene,s.host),page:'overview',quick:false,javaLocal:s.javaLocal,javaCached:s.javaCached,tasks:s.tasks,recent:s.recent,result:s.result,focus:'start'};
+ case 'finish':return {...s,javaWork:javaWork(s),javaStep:0,pending:a.message,quick:false,edit:null};
+ case 'committed':{const missing=s.page==='review'&&s.scene==='missing'&&s.item==='pack0';return s.pending?{...initial(s.mode,s.scene,s.host),page:'overview',quick:false,javaLocal:s.javaLocal,javaCached:[...new Set([...s.javaCached,...s.javaWork.filter(w=>!w.reuse).map(w=>w.key)])],recent:s.page==='new'?[s.draft.version,...s.recent.filter(v=>v!==s.draft.version)].slice(0,3):s.recent,tasks:missing?[...s.tasks,{id:s.tasks.length+1,name:s.prefs[s.item]?.name??samples[s.item].n,accepted:[]}]:s.tasks,result:missing?s.result:s.pending,focus:missing?'task-'+(s.tasks.length+1):'start'}:s;}
+ default:throw Error('Unknown action '+a.type);
+ }
+}
+paths.search='M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-2 5 6 6';
+function Icon({id,cls=''}){return html`<svg aria-hidden="true" className=${cls} viewBox="0 0 24 24"><path d=${paths[id]}/></svg>`}
+function ActionMenuList({children}){return html`<div className="group">${children}</div>`}
+function ActionRow({id,glyph,title,detail,onClick}){const Tag=onClick?'button':'div';return html`<${Tag} className="row" data-a=${id} onClick=${onClick}>${glyph&&html`<${Icon} id=${glyph}/>`}<span><strong>${title}</strong><small className="detail">${detail}</small></span>${onClick&&html`<${Icon} id="next" cls="end"/>`}</${Tag}>`}
+function button(id,label,onClick,cls='btn',disabled=false){return html`<button data-a=${id} className=${cls} disabled=${disabled} onClick=${onClick}>${label}</button>`}
+function row(id,glyph,title,detail,onClick){return html`<${ActionRow} key=${id} id=${id} glyph=${glyph} title=${title} detail=${detail} onClick=${onClick}/>`}
+function heading(title,detail){return html`<${Fragment}><h2 tabIndex=-1>${title}</h2><p>${detail}</p></${Fragment}>`}
+function back(id,fn,label='返回上一步'){return html`<button className="x sheet-back" data-a=${id} aria-label=${label} title=${label} onClick=${fn}><${Icon} id="next"/></button>`}
+function policy(s,id){return s.prefs[id]?.mode??(s.scene==='unknown'?'':id==='game1'?'shared':'isolated')}
+function directory(item,m){return m==='shared'?'~/Games/.minecraft':`~/Games/.minecraft/versions/${item.n}`}
+function itemTitle(s){const it=samples[s.item]??s.local;return html`<div className="item-title"><h2 id="detailTitle" tabIndex=-1>查看游戏导入详情</h2><small>${it.n} · ${s.item.startsWith('game')?'本机已有游戏':it.importType??'本地文件（类型未识别）'}</small></div>`}
+function Publication({it}){const [ready,setReady]=useState(false);useEffect(()=>{const t=setTimeout(()=>setReady(true),1600);return ()=>clearTimeout(t)},[]);const p=it.publication;return html`<${Fragment}><h3>发布信息</h3><div className="group publication"><a className="row" href=${p.url} rel="noopener noreferrer" target="_blank" aria-label=${`在新标签页打开 ${it.n} 的 ${p.site} 官方发布页`}><${Icon} id="pack"/><span><strong>${p.site} 官方发布页</strong><small className="detail">在官方发布页支持作者</small></span><${Icon} id="external" cls="end"/></a><div data-credit="" className=${'row'+(ready?'':' credit-loading')}><${Icon} id="person"/><span><strong>${p.credit}</strong><small className="detail" role="status">${ready?p.by:'正在加载…'}</small></span></div></div></${Fragment}>`}
+function ImportJavaRow({s,send,editable}){
+ const mc=(samples[s.item]??s.local)?.mc,id=chosenJava(s,true),plan=id==='auto'?autoJavaPlan(s,mc):null;
+ const issue=plan?plan.issue:runtimeStatus(s,javaEntries(s).find(j=>j.id===id),javaNeed(mc),mc);
+ const bid='why-import-java',title='Java 运行时',summary=plan?plan.text:javaSummary(s,true);
+ return html`<div className="row java-info"><${Icon} id="grid"/><div className="local-copy"><div className="local-title">${editable?html`<button className="local-open" data-a="edit-java" onClick=${()=>send({type:'openJava'})}><strong>${title}</strong></button>`:html`<strong>${title}</strong>`}${issue&&html`<button className=${'compat-tag '+issue.level} data-a=${bid} aria-label=${title+'：'+(issue.level==='red'?'不兼容':'兼容风险')+'，查看原因'} onClick=${()=>send({type:'explainCompat',detail:{...issue,title,bid}})}>${issue.level==='red'?'不兼容':'兼容风险'} ›</button>`}</div><small className="detail">${summary}</small></div>${editable&&html`<${Icon} id="next" cls="end"/>`}</div>`;
+}
+function ImportDetails({s,send,editable}){
+ const id=s.item,it=samples[id]??s.local,game=id.startsWith('game'),m=policy(s,id),prefs=s.prefs[id]??{},opts=prefs.optional??optionalMods;
+ const values=[[game?'folder':'files',game?'游戏路径':'整合包文件',game?(m?directory(it,m):'待确认游戏目录'):it.sourcePath??it.n],['game','Minecraft 版本',it.mc],['loader','Mod 加载器',it.modLoader],['grid','Mod 数量',it.mods==null?null:`${editable&&id==='pack0'?it.mods-optionalMods.length+opts.length:it.mods} 个`],['pack','其他资源',it.resources&&`资源包 ${it.resources[0]} 个 · 光影包 ${it.resources[1]} 个 · 配置文件 ${it.resources[2]} 个`],['files','覆盖资源',it.overrides],['folder','隔离策略',game?(m==='shared'?'共享游戏目录':m?'独立游戏目录':'未知 · 需确认游戏目录'):it.isolation,editable&&game?'mode':null]];
+ values.splice(2,0,['grid','Java 运行时',null,'java']);
+ if(editable&&!game)values.unshift(['game','实例名称',prefs.name??it.n,'name']);if(editable&&id==='pack0')values.push(['grid','可选内容',`已选 ${opts.length} / ${optionalMods.length}`,'optional']);
+ return html`<${Fragment}>${it.publication&&html`<${Publication} key=${id} it=${it}/>`}<h3>游戏信息</h3><ul className="group read-list" aria-label="游戏信息">${values.map(([g,label,v,key])=>html`<li key=${label}>${key==='java'?html`<${ImportJavaRow} s=${s} send=${send} editable=${editable}/>`:html`<${ActionRow} glyph=${g} title=${label} detail=${v??'未知 · 未解析'} id=${key?'edit-'+key:undefined} onClick=${key?()=>send({type:'edit',key}):undefined}/>`}</li>`)}</ul></${Fragment}>`;
+}
+function Drawer({titleId,header,children,onEscape}){
+ function keys(e){if(e.key==='Escape'){e.preventDefault();onEscape();return}if(e.key!=='Tab')return;const node=e.currentTarget,radio=node.querySelector('input[type=radio]:checked')??node.querySelector('input[type=radio]');const stops=[...node.querySelectorAll('button:not(:disabled),input,a[href]')].filter(x=>x.type!=='radio'||x===radio);if(e.shiftKey&&(document.activeElement===stops[0]||!stops.includes(document.activeElement))){e.preventDefault();stops.at(-1)?.focus()}else if(!e.shiftKey&&document.activeElement===stops.at(-1)){e.preventDefault();stops[0]?.focus()}}
+ return html`<div className="veil"><section className="sheet" role="dialog" aria-modal="true" aria-labelledby=${titleId} onKeyDown=${keys}>${header}${children}</section></div>`;
+}
+function Editor({s,send}){
+ const k=s.edit,creating=s.page==='new',it=samples[s.item]??s.local,prefs=s.prefs[s.item]??{};
+ const [val,set]=useState(()=>creating?s.draft[k]:k==='name'?prefs.name??it.n:k==='mode'?policy(s,s.item):prefs.optional??optionalMods);
+ const title={name:creating?'游戏名称':'实例名称',mode:'隔离策略',optional:'可选内容'}[k];
+ const hint={name:creating?'设置此游戏在 Block 中显示的名称。':'仅修改新实例名称，不会重命名来源文件。',mode:creating?'选择新游戏使用的数据目录。此设置不会移动已有存档。':s.scene==='unknown'?'未能判断原存档位置。请核对目录；选错后可能看不到原存档。':'选择游戏实际使用的目录，不会移动存档。',optional:'选择要随整合包安装的可选 Mod。'}[k];
+ const choices={mode:['shared','isolated'],optional:optionalMods}[k];
+ const close=()=>send({type:'close'});const header=html`<div className="sheethead"><h2 id="editTitle">${title}</h2><button className="x" data-a="cancelEdit" aria-label=${`关闭${title}编辑`} title="关闭" onClick=${close}>×</button></div>`;
+ return html`<${Drawer} titleId="editTitle" header=${header} onEscape=${close}><p>${hint}</p>${k==='name'?html`<label className="field">${creating?'名称':'在 Block 中显示的名称'}<input id="editName" value=${val} onChange=${e=>set(e.target.value)}/></label>`:html`<${ActionMenuList}>${choices.map(v=>html`<label className="row" key=${v}><input type=${k==='optional'?'checkbox':'radio'} name="choice" value=${v} checked=${k==='optional'?val.includes(v):val===v} onChange=${e=>set(k==='optional'?(e.target.checked?[...val,v]:val.filter(x=>x!==v)):v)}/><span>${k==='optional'?v:html`<strong>${k==='mode'?(v==='shared'?'共享游戏目录':'独立游戏目录'):v}</strong>`}${k==='mode'&&html`<small className="detail">${creating?(v==='shared'?'与其他共享游戏使用同一套存档和配置':'此游戏单独保存存档和配置'):directory(it,v)}</small>`}</span></label>`)}</${ActionMenuList}>`}
+ <div className="actions">${button('applyEdit','应用',()=>send({type:'apply',value:k==='name'?val.trim():val}),'primary',k==='name'?!val.trim():k==='mode'&&!val)}</div></${Drawer}>`;
+}
+
+
+const optRestrictions={Fabric:'Block 暂不支持通过 OptiFabric 加载 OptiFine。',NeoForge:'Block 暂不支持在 NeoForge 下配置 OptiFine。',Quilt:'OptiFine 与 Quilt 不兼容。'};
+const allowsOptiFine=loader=>['原版','Forge'].includes(loader.split(' ')[0]);
+function OptiFinePage({s,send}){
+ const input=useRef(null),zone=useRef(null),[active,highlight]=useState(false),[error,warn]=useState('');
+ function accept(files){
+   if(files.length!==1)return warn('请一次选择一个 OptiFine .jar 文件。');
+   if(!/\.jar$/i.test(files[0].name))return warn('请选择 .jar 文件。');
+   warn('');send({type:'optFile',file:files[0].name});
+ }
+ useEffect(()=>{function drag(e){const dt=e.dataTransfer;if(!Array.from(dt?.types??[]).includes('Files'))return;e.preventDefault();const inside=zone.current.contains(e.target);if(e.type==='dragover'){highlight(inside);dt.dropEffect=inside?'copy':'none';return}highlight(false);if(!inside)return;if(Array.from(dt.items).some(i=>i.webkitGetAsEntry?.()?.isDirectory))warn('请拖入文件，而不是文件夹。');else accept(dt.files)}document.addEventListener('dragover',drag);document.addEventListener('drop',drag);return ()=>{document.removeEventListener('dragover',drag);document.removeEventListener('drop',drag)}},[send]);
+ return html`<${Fragment}>${heading('配置 OptiFine','OptiFine 对公开分发有授权要求，Block 采用本地文件导入。请从官网下载对应版本的 .jar 文件，再拖入或选择。')}
+ ${s.draft.loader.startsWith('Forge ')&&html`<p className="note">请选择官方发布页标注支持当前 Forge 构建的 OptiFine 文件。</p>`}
+ <div className="publication opt-download"><${ActionMenuList}><a className="row" href="https://optifine.net/downloads" target="_blank" rel="noopener noreferrer"><${Icon} id="folder"/><span><strong>OptiFine 官方下载页</strong><small className="detail">当前配置：Minecraft ${s.draft.version} · ${s.draft.loader}</small></span><${Icon} id="external" cls="end"/></a></${ActionMenuList}></div>
+ <div ref=${zone} className=${'pack-drop'+(active?' active':'')} onDragLeave=${e=>{if(!e.currentTarget.contains(e.relatedTarget))highlight(false)}}><${Icon} id="files"/><strong>拖入 OptiFine 文件</strong><small>.jar · 每次一个文件</small></div><p role="status" className="pack-drop-msg">${error}</p><h3>本地文件</h3><${ActionMenuList}>${row('browseOpt','folder',s.optFile?'更换文件':'选择文件',s.optFile||'选择本地 OptiFine .jar 文件',()=>input.current.click())}${s.optFile&&row('removeOpt','files','不使用 OptiFine','从本次配置中移除，不删除文件。',()=>{warn('');send({type:'optFile',file:''})})}</${ActionMenuList}><input id="optJar" ref=${input} className="file" type="file" accept=".jar" onChange=${e=>{if(e.target.files.length)accept(e.target.files);e.target.value=''}}/></${Fragment}>`;
+}
+
+function ImportPage({s,send,gameRow,ids,archives,canBatch}){
+ const input=useRef(null),zone=useRef(null),[active,setActive]=useState(false),[error,setError]=useState('');
+ const preview=files=>{if(files.length!==1)return setError('请一次选择一个整合包文件。');const n=files[0].name;if(!/\.(zip|mrpack)$/i.test(n))return setError('请选择 .zip 或 .mrpack 文件。');send({type:'review',id:'local',local:{n,d:'本地文件 · 未解析内容'}})};
+ useEffect(()=>{function drag(e){if(!Array.from(e.dataTransfer?.types??[]).includes('Files'))return;e.preventDefault();const inside=zone.current.contains(e.target);if(e.type==='dragover'){setActive(inside);e.dataTransfer.dropEffect=inside?'copy':'none';return}setActive(false);if(!inside)return;if(Array.from(e.dataTransfer.items).some(i=>i.webkitGetAsEntry?.()?.isDirectory))setError('请拖入压缩包文件，而不是文件夹。');else preview(e.dataTransfer.files)}document.addEventListener('drop',drag);document.addEventListener('dragover',drag);return ()=>{document.removeEventListener('drop',drag);document.removeEventListener('dragover',drag)}},[send]);
+ return html`<${Fragment}>${heading('导入游戏','从整合包创建游戏，或添加已有的游戏目录。')}<div ref=${zone} id="packDrop" className=${'pack-drop'+(active?' active':'')} onDragLeave=${e=>{if(!e.currentTarget.contains(e.relatedTarget))setActive(false)}}><${Icon} id="pack"/><strong>拖入整合包文件</strong><small>.zip 或 .mrpack · 每次一个文件</small></div><p id="dropMsg" className="pack-drop-msg" role="status">${error}</p><h3>整合包文件</h3><${ActionMenuList}>${archives.map(id=>row(id,'pack',samples[id].n,samples[id].d,()=>send({type:'review',id})))}${row('browse','folder','选择其他文件','本地 .zip 或 .mrpack 文件',()=>input.current.click())}</${ActionMenuList}><input id="file" ref=${input} className="file" type="file" accept=".zip,.mrpack" onChange=${e=>{if(e.target.files.length)preview(e.target.files);e.target.value=''}}/><div className="games-heading"><h3>已有游戏</h3>${button('addAll','批量添加',()=>send({type:'go',page:'batch',fresh:true}),'ghost',!canBatch)}</div>${ids.length?html`<${ActionMenuList}>${ids.map(gameRow)}</${ActionMenuList}>`:html`<p className="note">未找到已安装的游戏。</p>`}</${Fragment}>`;
+}
+function FileStateTag({ready}){return html`<small className=${'file-state '+(ready?'ready':'missing')}><${Icon} id=${ready?'check':'missing'}/>${ready?'补齐':'缺件'}</small>`}
+function SupplementPage({task,send}){
+ const input=useRef(null),zone=useRef(null),[active,setActive]=useState(false),[toast,setToast]=useState(null);
+ const left=requiredDemoFiles.length-task.accepted.length;
+ async function accept(files){
+  const rejected=[];
+  for(const file of files){try{
+   const bytes=await file.arrayBuffer(),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+   if(requiredDemoFiles.some(f=>f.sha===hash))send({type:'fileAccepted',id:task.id,hash});
+   else rejected.push(file.name+'：哈希不匹配，已拒绝。');
+  }catch{rejected.push(file.name+'：无法读取或校验，已拒绝。')}}
+  if(rejected.length)setToast({text:rejected[0]+(rejected.length>1?`（共 ${rejected.length} 个文件未接受）`:'')});
+ }
+ useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),5000);return ()=>clearTimeout(t)},[toast]);
+ useEffect(()=>{function drag(e){if(!Array.from(e.dataTransfer?.types??[]).includes('Files'))return;e.preventDefault();const inside=zone.current.contains(e.target)&&left>0;if(e.type==='dragover'){setActive(inside);e.dataTransfer.dropEffect=inside?'copy':'none'}else{setActive(false);if(inside)accept(Array.from(e.dataTransfer.files))}}window.addEventListener('dragover',drag);window.addEventListener('drop',drag);return ()=>{window.removeEventListener('dragover',drag);window.removeEventListener('drop',drag)}},[left,task.id]);
+ return html`<${Fragment}>${heading('补齐缺失文件',left?`「${task.name}」所需的部分文件无法自动下载。请手动提供下方标为「缺件」的文件。`:`「${task.name}」的必需文件已全部补齐。`)}<div ref=${zone} className=${'pack-drop'+(active?' active':'')} onDragLeave=${e=>{if(!e.currentTarget.contains(e.relatedTarget))setActive(false)}}><${Icon} id="files"/><strong>${left?'将文件拖到这里':'文件已全部补齐'}</strong><small>${left?'支持多个文件，按内容校验':'原导入任务已完成'}</small></div><input hidden multiple type="file" ref=${input} onChange=${e=>{const files=Array.from(e.target.files);e.target.value='';accept(files)}}/>${button('chooseMissing','选择文件…',()=>input.current.click(),'primary',!left)}<h3 aria-live="polite">文件清单 · 已补齐 ${task.accepted.length} / ${requiredDemoFiles.length}</h3><${ActionMenuList}>${requiredDemoFiles.map(f=>html`<div key=${f.sha} className="row supplement-row"><${Icon} id="files"/><span><strong>${f.name}</strong><small className="detail">${f.detail}</small></span><${FileStateTag} ready=${task.accepted.includes(f.sha)}/></div>`)}</${ActionMenuList}>${toast&&html`<div className="file-toast" role="alert">${toast.text}</div>`}</${Fragment}>`;
+}
+function Panel({s,send,catalog}){const select=(id,title,choices)=>html`<label>${title}<select id=${id} value=${s[id]} onChange=${e=>send({type:'reset',[id]:e.target.value})}>${Object.entries(choices).map(([k,v])=>html`<option key=${k} value=${k}>${v}</option>`)}</select></label>`;return html`<aside aria-label="原型控制台"><div className="brand"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10"/></svg>Block</div><h1>添加游戏原型</h1><label>模拟平台<select id="compatHost" value=${s.host} onChange=${e=>send({type:'host',value:e.target.value})}>${Object.entries(hosts).map(([id,h])=>html`<option key=${id} value=${id}>${h[0]}</option>`)}</select></label>${select('mode','模拟入口',modes)}${select('scene','同目录发现结果',sceneLabels)}${(s.quick||s.page==='batch'||s.page==='import'||s.page==='review')&&scenes[s.scene][0].length>0&&button('sourceChanged',s.changedId?'源配置已变化':'模拟父版本被移走',()=>send({type:'sourceChanged',id:s.gate?.ids[0]??(s.item?.startsWith('game')?s.item:s.checked[0]??scenes[s.scene][0][0])}),'reset')}${s.scene==='missing'&&html`<div className="demo-catalog"><small>校验用样例（非可运行 Mod）</small>${requiredDemoFiles.map(f=>html`<a key=${f.sha} download=${f.name} href=${'data:application/octet-stream;base64,'+f.demo}>${f.name}</a>`)}</div>`}${catalog.key&&html`<div className="demo-catalog"><small>目录请求模拟</small>${button('demoRefresh','重新加载',()=>catalog.load(),'btn')}${button('demoFail','模拟失败',()=>catalog.load(true),'btn')}</div>`}<button className="reset" id="reset" onClick=${()=>send({type:'reset'})}>重试当前场景</button><p>使用示例数据。不会扫描电脑、下载文件或访问 API。</p></aside>`}
+function App(){
+ const [s,send]=useReducer(reducer,null,()=>initial());const win=useRef(null),[ids,archives]=scenes[s.scene],canBatch=ids.some(id=>eligible(s,id)),item=samples[s.item]??s.local;
+ const catalog=useDemoCatalog(s.page==='versions'?'minecraft':s.page==='loaders'&&s.loaderChoice.kind!=='原版'?s.draft.version+':'+s.loaderChoice.kind:null);
+ const go=page=>send({type:'go',page}),finish=message=>send({type:'finish',message}),edit=key=>send({type:'edit',key}),pick=id=>send({type:'review',id}),ret=()=>send({type:'return'});
+ useEffect(()=>{if(!s.pending)return;const t=setTimeout(()=>send({type:s.javaStep<=s.javaWork.length?'javaTick':'committed'}),850);return ()=>clearTimeout(t)},[s.pending,s.javaStep,s.javaWork]);
+ const gameRow=id=>localRow(s,send,id);
+ useLayoutEffect(()=>{const w=win.current,box=w.querySelector('.sheet'),host=box??w.querySelector('#base');const node=(s.focus&&host.querySelector(`[data-a="${s.focus}"]`))||(s.edit?(box.querySelector('input:checked')??box.querySelector('input')):null)||(s.quick&&s.item&&!s.compat?box.querySelector('[data-a=sheetBack]'):host.querySelector('h2'));node?.focus({preventScroll:true});},[s.page,s.edit,s.quick,s.item,s.focus,s.mode,s.scene,s.compat,s.gate]);
+ let title='添加游戏',body,foot,nav,layer;
+ if(s.page==='overview'){title=s.mode==='first'?'设置 Block':'游戏库';body=html`<${Fragment}>${heading(title,s.result?'已完成添加。':'添加一个游戏，完成游戏设置。')}${s.result&&html`<${ActionMenuList}>${row('saved','check',s.result,'')}</${ActionMenuList}>`}${!!s.tasks.length&&html`<h3>任务列表</h3><${ActionMenuList}>${s.tasks.map(t=>{const left=requiredDemoFiles.length-t.accepted.length;return row('task-'+t.id,'pack',t.name,left?`待补件 · 缺少 ${left} 个文件`:'已完成',left?()=>send({type:'openTask',id:t.id}):undefined)})}</${ActionMenuList}>`}<h3>游戏</h3><${ActionMenuList}>${row('start','plus','添加游戏','创建或导入游戏',()=>go('start'))}</${ActionMenuList}></${Fragment}>`}
+ if(s.page==='supplement'){const task=s.tasks.find(t=>t.id===s.taskId);title='文件补件';const done=task.accepted.length===requiredDemoFiles.length;nav=back('backTask',()=>send({type:'go',page:'overview',focus:done?'start':'task-'+task.id}),'返回任务列表');body=html`<${SupplementPage} task=${task} send=${send}/>`}
+ if(s.page==='start')body=html`<${Fragment}>${heading(title,'创建新游戏，或使用已有的游戏文件。')}<${ActionMenuList}>${row('quickConfig','game','使用快速配置',`Minecraft ${QUICK_RELEASE} · 原版`,()=>send({type:'quickConfig'}))}${row('new','plus','新建游戏','自行选择版本、Mod 加载器和隔离策略。',()=>go('new'))}${row('import','folder','导入游戏','使用本机已有游戏或本地整合包。',()=>go('import'))}</${ActionMenuList}></${Fragment}>`;
+ if(s.page==='new'){title='新建游戏';body=html`<${Fragment}>${heading(title,'已填入推荐配置，可在创建前修改。')}<${ActionMenuList}>${row('edit-name','rename','游戏名称',s.draft.name,()=>edit('name'))}${row('edit-version','game','Minecraft 版本',s.draft.version+' · '+versionLabels[versionKind(s.draft.version)],()=>send({type:'openVersions'}))}${row('edit-java','grid','Java 运行时',javaSummary(s,false),()=>send({type:'openJava'}))}${row('edit-loader','loader','Mod 加载器',validLoader(s.draft.version,...s.draft.loader.split(' '))?s.draft.loader:s.draft.loader+' · 请选择兼容版本',()=>send({type:'openLoaders'}))}${allowsOptiFine(s.draft.loader)?row('edit-opt','files','OptiFine',s.draft.optFile||'未选择',()=>send({type:'openOpt'})):html`<button className="row" disabled><${Icon} id="files"/><span><strong>OptiFine</strong><small className="detail">${optRestrictions[s.draft.loader.split(' ')[0]]}</small></span></button>`}${row('edit-mode','folder','隔离策略',s.draft.mode==='shared'?'共享游戏目录':'独立游戏目录',()=>edit('mode'))}</${ActionMenuList}></${Fragment}>`;foot=button('create','创建游戏',()=>finish(`已创建「${s.draft.name}」`),'primary',mcStatus(s,s.draft.version)?.level==='red'||(chosenJava(s,false)==='auto'&&autoStatus(s,javaNeed(s.draft.version))?.level==='red')||!s.draft.name.trim()||(chosenJava(s,false)!=='auto'&&!!javaReason(javaEntries(s).find(j=>j.id===chosenJava(s,false)),javaNeed(s.draft.version),s))||!validLoader(s.draft.version,...s.draft.loader.split(' ')))}
+ if(s.page==='java'){title='Java 运行时';nav=back('backJava',()=>send({type:'backJava'}));body=html`<${JavaPage} s=${s} send=${send}/>`;const n=javaNeed(s.javaOrigin==='new'?s.draft.version:(samples[s.item]??s.local)?.mc);foot=button('useJava','使用此选项',()=>send({type:'useJava'}),'primary',(s.javaChoice==='auto'?autoStatus(s,n):runtimeStatus(s,javaEntries(s).find(j=>j.id===s.javaChoice),n))?.level==='red')}
+ if(s.page==='optifine'){title='OptiFine';nav=back('backOpt',()=>send({type:'go',page:'new',focus:'edit-opt'}));body=html`<${OptiFinePage} s=${s} send=${send}/>`;foot=button('applyOpt','应用',()=>send({type:'applyOpt'}),'primary')}
+ if(s.page==='loaders'){title='Mod 加载器';nav=back('backLoader',()=>send({type:'go',page:'new',focus:'edit-loader'}));body=html`<${LoaderPage} s=${s} send=${send} catalog=${catalog}/>`;const {kind,build}=s.loaderChoice;const valid=validLoader(s.draft.version,kind,build);foot=button('useLoader',valid?'使用'+(kind==='原版'?'原版':' '+kind+' '+build):'请选择加载器版本',()=>send({type:'useLoader'}),'primary',!valid||!catalog.available)}
+ if(s.page==='versions'){title='Minecraft 版本';nav=back('backVersion',()=>send({type:'go',page:'new',focus:'edit-version'}));body=html`<${VersionPage} s=${s} send=${send} catalog=${catalog}/>`;foot=button('useVersion','使用 '+s.versionChoice,()=>send({type:'useVersion'}),'primary',!catalog.available||mcStatus(s,s.versionChoice)?.level==='red')}
+ if(s.page==='import'){title='导入游戏';body=html`<${ImportPage} s=${s} send=${send} ids=${ids} archives=${archives} gameRow=${gameRow} canBatch=${canBatch}/>`}
+ if(['import','new'].includes(s.page))nav=back('start',()=>go('start'));
+ if(s.page==='review'){const single=s.source==='import';title=single?'导入游戏':'批量添加';nav=back('packBack',ret);body=html`<${Fragment}>${itemTitle(s)}<${ImportDetails} key=${s.item} s=${s} send=${send} editable=${single}/></${Fragment}>`;if(single)foot=s.item.startsWith('game')?button('addOne','添加这个游戏',()=>send({type:'precheck',ids:[s.item]}),'primary',!eligible(s,s.item)):button('confirmPack','确认导入',()=>finish(`已导入「${s.prefs[s.item]?.name??item.n}」`),'primary',importBlocked(s,s.item))}
+ if(s.page==='batch'){title='批量添加';nav=back('batchBack',()=>send({type:'go',page:'import',focus:'addAll'}));body=html`<${Fragment}><div className="games-heading"><h2 tabIndex=-1>选择要导入的游戏</h2><small id="batchCount" role="status">已选 ${s.checked.length} / ${ids.length}</small></div><p>勾选要导入的游戏，点击名称可查看详情。</p><${ActionMenuList}>${ids.map(id=>localRow(s,send,id,true))}</${ActionMenuList}></${Fragment}>`;foot=button('confirmBatch',`确认添加 ${s.checked.length} 个游戏`,()=>send({type:'precheck',ids:s.checked}),'primary',!s.checked.length||!canBatch)}
+ if(s.quick){const dismiss=()=>send({type:'go',page:'overview',focus:'start'});const header=s.item?html`<div className="sheethead detail-head">${back('sheetBack',ret,'返回发现列表')}${itemTitle(s)}</div>`:html`<div className="sheethead"><h2 id="quick" tabIndex=-1>快速导入</h2><button className="x" data-a="dismissQuick" aria-label="关闭快速导入" title="关闭快速导入" onClick=${dismiss}>×</button></div>`;layer=html`<${Drawer} titleId=${s.item?'detailTitle':'quick'} header=${header} onEscape=${s.item?ret:dismiss}><div key=${s.item??'list'} className="page">${s.item?html`<${ImportDetails} s=${s} send=${send} editable=${false}/>`:html`<${Fragment}><p>发现 ${ids.length} 个已有游戏。</p><${ActionMenuList}>${ids.map(gameRow)}</${ActionMenuList}><div className="actions">${canBatch&&button('quick',ids.length===1?'添加这个游戏':`添加 ${ids.filter(id=>eligible(s,id)).length} 个已有游戏`,()=>send({type:'precheck',ids:ids.filter(id=>eligible(s,id))}),'primary')}${button('start','手动添加游戏',()=>go('start'),'ghost')}</div></${Fragment}>`}</div></${Drawer}>`}
+ if(s.gate){const cancel=()=>send({type:'cancelGate'}),invalid=s.gate.ids.some(id=>!eligible(s,id)),header=html`<div className="sheethead detail-head">${back('backGate',cancel,'返回调整')}<h2 id="gateTitle" tabIndex=-1>导入前确认</h2></div>`,action=button('ackGate',s.gate.ids.length===1&&s.gate.issues[0]?.issue.level==='red'?'仅添加到游戏库':'仍然添加 '+s.gate.ids.length+' 个游戏',()=>send({type:'ackGate'}),'primary',invalid);if(s.quick){layer=html`<${Drawer} titleId="gateTitle" header=${header} onEscape=${cancel}><${GateList} s=${s}/><div className="actions">${action}</div></${Drawer}>`}else{title='导入前确认';nav=back('backGate',cancel);body=html`<${Fragment}><h2 tabIndex=-1>导入前确认</h2><${GateList} s=${s}/></${Fragment}>`;foot=action}}
+ if(s.compat){const close=()=>send({type:'closeCompat'});layer=html`<${Drawer} titleId="compatTitle" onEscape=${close} header=${html`<div className="sheethead"><h2 tabIndex=-1 id="compatTitle">${s.compat.importIssue?issueName(s.compat):s.compat.level==='red'?'不兼容':'兼容风险'}</h2><button className="x" aria-label="关闭兼容性说明" onClick=${close}>×</button></div>`}><h3>${s.compat.title}</h3><p>${host(s)[0]}</p><p>${s.compat.reason}</p>${s.compat.advice&&html`<p>${s.compat.advice}</p>`}${s.compat.translationNote&&host(s)[3]&&html`<p>${host(s)[3]}</p>`}<small>${s.compat.importIssue?(s.compat.level==='red'?'可以添加到游戏库，但不能启动。':s.compat.level==='invalid'?'修复前不能导入。':'仍可添加此游戏。'):s.compat.level==='red'?'此选项不可用。':'仍可选择此项。'}</small></${Drawer}>`}
+ if(s.edit)layer=html`<${Editor} key=${s.edit} s=${s} send=${send}/>`;
+ if(s.pending){nav=null;body=html`<div role="status">${heading(s.javaWork.length&&s.javaStep===0?'正在检查 Java 运行时…':s.javaWork[s.javaStep-1]?'正在'+s.javaWork[s.javaStep-1].text:s.scene==='missing'&&s.item==='pack0'?'正在下载整合包文件…':'正在提交…','完成后将自动返回。')}</div>`;foot=null}
+ const canExit=s.page!=='supplement'&&!layer&&!s.pending&&(!!nav||s.page==='start');
+ return html`<div className="stage"><${Panel} s=${s} send=${send} catalog=${catalog}/><article ref=${win} className="window" aria-label="Block 窗口"><div id="base" inert=${!!layer}><header><div className="appbar-nav">${nav}${canExit&&html`<button className="x" data-a="exitWizard" title="退出向导" aria-label="退出向导" onClick=${()=>send({type:'exit'})}><${Icon} id="down"/></button>`}</div><span className="appbar-title">${title}</span><div className="appbar-window" aria-hidden="true"><span>−</span><span>×</span></div></header><main key=${s.page} className="page">${body}</main>${foot&&html`<footer className="bar">${foot}</footer>`}</div><div id="overlay">${layer}</div></article></div>`;
+}
+DOM.createRoot(root).render(html`<${App}/>`);
+} catch (error) {
+ root.textContent='无法加载原型。请确认网络可以访问 esm.sh，再刷新页面。';console.error(error);
+}
+</script></html>
