@@ -81,39 +81,54 @@ Authoritative decisions: 2026-11-27 owner approved writing and independent revie
 ## Todos
 > Implementation + Test = ONE todo. Never separate.
 <!-- APPEND TASK BATCHES BELOW THIS LINE WITH edit/apply_patch - never rewrite the headers above. -->
-- [ ] 1. 在注册边界重验版本继承链
+- [x] 1. 在注册边界重验版本继承链
   - Recommended task executor category: deep-high
   - 实施、约束与源码入口：block-launcher/src/game_import/{metadata,discovery}.rs、game_import.rs、catalog/{registration,fingerprint}.rs、resolution/existing/manifests.rs（均在 crates/）。抽取共用的受限本地文档遍历，按根目录＋具体版本标识，逐级核对 id、类型、路径别名、循环、≤16 文档、单份≤8 MiB、总≤32 MiB；发现与最终注册都用，返回结构化原因及出错父 ID。注册事务前对实际读取的链核验身份/摘要；变化返回需重扫，不创建实例。合法标准 inheritsFrom 不要求父版本先注册；依赖不认识的启动格式（包括只用 extends 表达继承）不降级原版，不扫描普通 config 寻找该字段。只注册引用，不执行、不写原路径。
   - Closes: GAP-1。依赖：无。
   - 验收 / QA（未来执行，不是规划实测）：cargo test --locked -p block-launcher --test catalog_registration；扩展现有临时安装：合法父子注册成功、源目录提交前后逐文件摘要相同；发现后替换/移走父 JSON、自环、路径逃逸、超限均不新增条目；原有 Shared/Isolated 路径证据不回退。
   - Evidence: <attemptDir>/task-1-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 在注册边界重验版本继承链；实现和该项回归一起提交。
+  - Execution finding (row 1 scope): `catalog_fingerprint.rs` previously manufactures a candidate before writing its inheritance edge. Build the valid chain before discovery for this fingerprint fixture, preserve the post-registration assertions, and cover changes after discovery explicitly in `catalog_registration.rs`. Verify both integration targets.
+  - [x] 复核直接注册夹具并恢复首次设置回归：the independent five-check UI consumer gate in `task-7-gate-attempt-2.md` confirmed real discovery and preserved original persistence assertions.
+  - [x] 封住未审阅注册并修正父级加载器判定：independent recheck confirmed all three core fixes (`task-1-gate-attempt-2.md`); UI consumer checks are tracked separately.
 
-- [ ] 2. 定义导入审阅数据与来源身份
+- [x] 2. 定义导入审阅数据与来源身份 — 修复后通过独立 macOS ARM64 launcher 核心复验，提交 `4b3b845f`。未做原生桌面或跨平台验收。
   - Recommended task executor category: deep-low
   - 实施、约束与源码入口：crates/block-launcher/src/{game_import.rs,modpack/mod.rs,modpack/archive.rs,modpack/descriptor.rs}。生成共用只读 inspection：kind、原始名称、实际路径或包文件、MC、loader/build、客户端 Mod 数量、分类资源数、覆盖文件摘要、隔离证据、可导入状态/原因、可选项及发布身份。未知≠0，引用源时覆盖项不适用。仅检查许可的目录/ZIP 条目，按规范化路径去重；覆盖内 config 既是资源分类也是覆盖集合，不能累计两个总数；不能证实的 Mod 只报未知，不计任意 jar 为已识别 Mod。只读来源事实与可更改设置分开；只为明确项目/文件身份建立官方外链，不按名猜作者。保留 Prism、mrpack、CF、Plain 各自格式门禁。
   - Closes: GAP-2。依赖：无。
   - 验收 / QA（未来执行，不是规划实测）：cargo test --locked -p block-launcher --lib modpack；真实构造四种小型归档、损坏的标记归档、不含作者的本地包与外部游戏；检查准确/未知/不适用、必需项不可取消、错误标记不回退 Plain，原文件不变。
   - Evidence: <attemptDir>/task-2-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 定义导入审阅数据与来源身份；实现和该项回归一起提交。
+  - [x] 统一归档审阅与提取的路径规则：独立复验见 `task-2-reentry-gate.md`。
 
-- [ ] 3. 将多版本纯 ZIP 分解为可验证候选
+- [ ] 3. 将多版本纯 ZIP 分解为可验证候选 — 任务 1、2 已在本地提交。
   - Recommended task executor category: deep-high
   - 实施、约束与源码入口：crates/block-launcher/src/modpack/{plain,archive,mod,descriptor}.rs。仅单游戏根的纯 ZIP 进入版本枚举；标准格式标记优先，多根/歧义/不安全条目拒绝。复用同一策略验证归档内继承，不能依赖父版本也被勾选。稳定标识=整包 SHA-256＋验证后根路径＋版本文档路径（不是同名、目标版本对或列表顺序）；单候选进单个审阅，多候选进同一批量页；坏项可查看、不可提交，零有效项不写入。无明确版本树的旧 Plain 手动配置路径保留；检查元数据，不执行脚本。读取有界且不预解压整个包到用户目录。
   - Closes: GAP-3。依赖：1, 2。
   - 验收 / QA（未来执行，不是规划实测）：cargo test --locked -p block-launcher --lib modpack::plain；造 base、两个同 pin 不同 id 的子版本、一个缺失父版本，预期 4 行 3 可选；互换 ZIP 条目顺序不改映射；标准 pack 内含 versions/ 也不拆。
   - Evidence: <attemptDir>/task-3-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 将多版本纯 ZIP 分解为可验证候选；实现和该项回归一起提交。
+  - 核心已通过独立复验；22 文件清单及两个混合 UI 文件的四处任务专属变更已通过只读提交预检。未暂存，待本地提交确认；不代表原生页面验收。
+  - 后续桌面只读候选审阅已通过独立无头复验：11 项测试、桌面测试目标类型检查与生产库严格 Clippy。见 `task-3-readonly-desktop-review-runtime-regate.md`。原预检不涵盖这批新增变更；Linux ARM64、Windows AMD64 原生验收未完成。
+  - 原生验收使用包含任务 8 已修复导航的后续干净版本，`31ec17b` 只作历史对照。目前尚无满足该条件的版本。历史导航虽可有限重放，但会在详情弹出前处理捷径返回，不能直接叠加任务 3；见 `task-3-row8-original-receipt-replay.md`。组合后须复验两个实装返回按钮、各自的入口回退、独立退出及保存保护。
+  - 以 `4b3b845f` 为基线的导航、启动器和桌面预览组合已通过独立源码复核：44 个独立路径、228 个分层编辑，可逆且排除批量写入。见 `task-3-clean-desktop-increment-code-gate.md`。这是内存重放证据，不是干净提交或构建结果；23 项 UI、15 项 launcher 定向回归及原生验收尚未执行。
+  - 当前工作区的离线定向复验确认：被阻止的单候选不能改走手工目标，归档字节变化会中止提取，准入后取消不建立提取目录。另一个入库副作用用例在启动前遇到链接器缓存权限拒绝，未运行；见 `task-3-current-archive-boundaries-gate.md`、`task-3-current-archive-no-write-gate.md`。这些不是 44 文件组合的运行证据。
+  - 本轮获准的 `Block-native-qa` 隔离检出中，44 文件组合已通过独立磁盘校验及 34 项定向离线测试（13 项 launcher、21 项 GPUI；含任务 8 的导航、退出、保存保护及会话消息顺序）。另见 `local-qa-row-3-archive-completion-gate.md`、`local-qa-row-8-persistence-session-runtime-gate.md` 等账本回执。此前权限拒绝的入库副作用用例未重试；原生验收仍未完成。
 
-- [ ] 4. 实现批量独立副本、容量预检和幂等恢复
+- [~] 4. 实现批量独立副本、容量预检和幂等恢复 — blocked by 3
   - Recommended task executor category: deep-high
+  - 当前格式策略（用户确认）：Block 自有的批量操作记录仅支持当前格式，不兼容或迁移旧格式；不支持的版本明确拒绝恢复，保留原记录及游戏数据。此策略不改变 Minecraft 存档或标准整合包的导入规则，也不证明旧版本程序会遵守新版写入边界。
   - 实施、约束与源码入口：crates/block-launcher/src/{library.rs,modpack/initialize.rs,modpack/descriptor.rs,catalog/storage.rs} 及 library/pack_tests.rs。在管理区（不改 catalog schema 2）以版本化、无凭据的操作清单记录整包摘要、每项 UUID、源路径、已选目标和阶段；原 ZIP 不保留整包备份。共享游戏目录内容为每个应使用它的选中版本复制独立副本；有已证实独立目录的候选采用自己的目录。用现有导入白名单扩展受限版本局部内容，不导凭据/绝对路径/脚本。不覆盖或合并冲突源，冲突行在确认前阻止并指明路径。计入每项解压后大小和 staging 峰值、保留现有条目/膨胀限制、处理运行中 ENOSPC。各子项独立发布、锁、初始化与提交；取消只停未提交工作。成功保留、Pending 不可启动、未开始不建实例；重启核对操作记录及 catalog，不凭孤目录复活已删除游戏。相同字节改名可续，不同字节必须重审。
   - Closes: GAP-3。依赖：3。
   - 验收 / QA（未来执行，不是规划实测）：cargo test --locked -p block-launcher --lib library::pack_tests；A/B/C 选 2 个共享目标，准备后同源世界各自独立、修改 A 不影响 B；注入容量不足、发布后中断、确认后换包，验证先预检/无覆盖、两次重试无重复实例、原 ZIP 与已玩存档不变。
   - Evidence: <attemptDir>/task-4-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 实现批量独立副本、容量预检和幂等恢复；实现和该项回归一起提交。
+  - 独立输出预算和逐卷峰值计算已复验，尚未接入导入流程。实际卷识别、容量采样、批量复制和重启恢复未验证；见 `task-4-output-budget-gate.md`、`task-4-volume-peak-gate.md`。
+  - 确认记录写入保留底层系统错误，永久回归已通过独立 macOS ARM64 定向检查；见 `task-4-confirmation-write-errno-regression-gate.md`。通过进程文件大小限制验证的是 `EFBIG`，不是 `ENOSPC`，未改变记录格式或入库权限。
+  - 私有暂存失败测试也已独立通过：父测试要求受限子进程实际匹配并通过一项，确认部分暂存清理且原 ZIP 与先前的私有暂存不变；见 `task-4-staging-child-count-gate.md`。普通设置与目录写入串行化未实施：只加锁会阻塞 GPUI，后台保存还需要首设和整合包确认明确拥有等待状态；见 `task-4-config-save-ui-continuation.md`。
+  - 已确认的候选文件规则：多版本 Plain ZIP 在候选 `config` / `saves` 中保留无法识别的文件，按候选专用规则排除已识别的脚本和可执行文件；保留不等于验证文件安全。用于来源判定和预算的文件清单必须采用同一规则。普通 Plain 与标准整合包行为不变。规则已在只读候选审阅中接入并独立复验，见 `task-4-production-review-gate.md`；正式批量写入仍未接入。
 
-- [ ] 5. 精确解析社区项目、文件与官方归属
+- [~] 5. 精确解析社区项目、文件与官方归属 — blocked by 4；任务 2 已提交。
   - Recommended task executor category: deep-high
   - 实施、约束与源码入口：crates/block-launcher/src/modpack/{curseforge,mrpack,prepare,descriptor}.rs、library.rs 和已有下载/Store 边界；增加仅服务此功能的 provider 模块，不让 UI 拿 Key。CF GET /v1/mods/{project}/files/{file} 验两个 ID、状态、可信文件名/大小/哈希、允许的 URL；pending 与声明分开，下载后对原身份验证。CF API 无有效 downloadUrl 或明确分发受限且有可信 SHA-1 时查询 Modrinth /v2/version_file/{hash}?algorithm=sha1（批量可 /version_files）；枚举 files[] 匹配原摘要与长度，不能用 primary、名称或相近版本。项目归属需可核对的官方关联（如交叉项目链接或共同的作者控制上游仓库）；证据不足退手动，不凭同名认定。401/超时/5xx 作为凭据或网络错误，不等于作者拒绝。缺失必需文件可恢复 Pending；可选可取消。手动文件必须经可信哈希校验。CF 包自身由已知项目+文件记录或 fingerprint 命中后再核整包字节哈希与大小；mrpack 整包 SHA-512 查版本→项目→成员，按角色展示，不能拿依赖作者/上传者冒充整包作者。公开 HTTPS 链接限项目页，未知不显示。
   - 任务收尾契约：`modpack/prepare.rs`、`descriptor.rs::has_missing_selected`、`library.rs` 与下载 Store 共用任务 4 的操作记录。只把可自动获取的选中项入下载队列；可下载项全部完成后，若仍缺必需或已选项，持久化 `待补件`，不是已完成或网络失败。网络失败走原重试；未选可选文件不计数。重启从管理区操作记录重建任务，关联原 UUID，不从 UI 内存猜测。清单只存声明身份、可信大小/摘要、已验证 Store 引用和阶段，不存凭据。没有可信摘要的 ID-only 行明确为「无法校验，重试获取元数据」，绝不按文件名放行。对本地文件流式验证，成功原子绑定；重复文件幂等，崩溃后重验已写项，最后一项恢复原安装流程；最终发布成功才标已完成。对所有已选择且有可信清单的依赖使用同一发布门禁，不区分自动或手动获取：CF 按精确文件记录的长度与可信摘要，Modrinth `.mrpack` 按 `files[]` 声明的相对路径、`fileSize`、SHA-1 和 SHA-512（两者都必须相符）。对于这些文件，在 `prepare.rs` 的 `copy_overlay` 完成之后、stage 发布为 baseline 之前，按可信相对路径、大小与摘要验证 stage 中实际将发布的普通文件；拒绝缺失、路径类型冲突与同路径异内容。复用既有 baseline 时也须与已验证的 stage 一致。不覆盖旧 baseline/玩家文件，不把冲突标 Ready；保留已验证的 Store 对象，提示归档覆盖冲突而非让玩家重复补同一件。配置等非声明依赖路径仍遵循正常 overlays 顺序。新增 `.mrpack` 回归：清单选中 `mods/a.jar`，已验证的原件被 `client-overrides/mods/a.jar` 的等长不同内容替换时，拒绝发布 baseline，不得写 Ready；对照包只覆盖未声明的 `config/example.toml` 时，配置保留覆盖值且已选依赖最终双摘要匹配，可正常完成。核心回归：正确手动件 + 同路径等长异摘要 override → 发布失败且原 UUID 不为 Ready；同内容覆盖 + 独立 config 覆盖 → 成功且最终字节正确。
@@ -124,7 +139,7 @@ Authoritative decisions: 2026-11-27 owner approved writing and independent revie
   - Evidence: <attemptDir>/task-5-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 精确解析社区项目、文件与官方归属；实现和该项回归一起提交。
 
-- [ ] 6. 限定构建凭据和发行门禁
+- [~] 6. 限定构建凭据和发行门禁 — blocked by 5
   - Recommended task executor category: deep-high
   - 实施、约束与源码入口：检查 Cargo/现有构建脚本、.github/workflows、block-launcher provider HTTP 客户端。运行时 CURSEFORGE_API_KEY 非空优先，再用显式构建注入的默认值；仅可信手动/受保护发布任务可读取 Actions Secret，本地开发可显式传入；普通 CI、fork PR 默认无 Key。不读取任意 cwd 的 .env、不设密钥设置页或代理。产物中嵌入值等同可提取；公开发行前须有针对 Block 的分发授权记录，否则仅发无内嵌构建。API 凭据只用于精确 HTTPS api.curseforge.com 和官方合约需要的 edge.forgecdn.net，其他主机不携带；拒绝不安全跳转，每跳重新判定，不把 Key 写入 URL/日志/包元数据/附件。轮换靠新构建及运行时覆盖，限制带 Key 构建的缓存和产物访问。
   - Closes: GAP-4。依赖：5。
@@ -140,6 +155,13 @@ Authoritative decisions: 2026-11-27 owner approved writing and independent revie
   - 验收 / QA（未来执行，不是规划实测）：cargo test --locked -p block-ui --lib game_wizard；持久化偏好重新加载，确认创建第 4 项挤出最旧，失败和取消不改；乱序 Quilt、Forge recommended != latest、过滤只剩旧项、delisted build、切换后旧结果迟到分别验证。
   - Evidence: <attemptDir>/task-7-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 对齐版本、加载器目录与最近使用存储；实现和该项回归一起提交。
+  - Execution follow-up (row 7 scope): complete the fixed preset at the shared first-run label/action owner only where existing user hunks can be preserved. Cover loading, refresh and unavailable-catalog behavior, confirm uncommitted user changes remain intact, and capture the displayed date and Forge-filter evidence. A live catalog whose first version happens to be 26.3 does not prove the preset.
+  - [x] 修正加载器标签依据并保留取消前状态：Forge 精确匹配官方提升且正确排序同基础版本的预发行，Quilt 未知不得误标为预览，取消编辑后恢复已接受的标签并继续拒绝过时响应；独立复验见 `task-7-gate-attempt-2.md`。
+  - [x] 恢复导入不更新最近记录的测试证明：成功端使用真实发现候选并保留原有落盘及最近记录断言；独立复验见 `task-7-gate-attempt-2.md`。
+  - Linux ARM64 已独立验证目录不可用时的 26.3 Vanilla 预设、草稿焦点和未保存时无实例落盘；见 `task-7-linux-arm64-preset-native-gate.md`、`task-7-linux-arm64-unsaved-draft-disk-gate.md`。Windows AMD64 桌面验收、目录已加载时的原生显示以及 ZIP 成功安装后的最近记录仍未验证；`task-7-pack-import-recents-admission-gate.md` 只覆盖引擎入库后预期失败。
+  - 当前向导源码上，两项 macOS ARM64 定向 GPUI 测试独立通过：版本页使用 `releaseTime` 而非更新时间，Forge 筛选不重新分配「最新／推荐」标签。见 `task-7-catalog-render-current-gate.md`；不替代目录已加载时的原生验收。
+  - 独立源码复核确认可从 `4b3b845f` 提取 14 个文件、56 个改动块，涵盖预设、目录和最近记录。普通 ZIP 失败回归另依赖任务 3 的启动器选区，不依赖桌面预览；见 `task-7-clean-increment-code-gate.md`。启动器的离线 `Ready` 夹具已通过（`task-7-ready-zip-launcher-gate.md`），但未验证成功桌面安装后最近记录不变。
+  - 当前工作区三项 Quilt／Forge 提供方回归独立通过，覆盖未知稳定性、数字预发行排序及缺失正式推荐构建不回退到预览；见 `task-7-current-provider-ranking-gate.md`。执行的是本地夹具，不是干净源码组合、线上提供方或原生平台的验收。
 
 - [ ] 8. 统一任务入口、AppBar、编辑 Drawer 与选择行
   - Recommended task executor category: visual-engineering
@@ -150,8 +172,17 @@ Authoritative decisions: 2026-11-27 owner approved writing and independent revie
   - 首次设置恢复接口：`setup/first_run.rs::handle_first_run` 的 `Continue`/`Prepare` 不再将所有 PendingPack 交给 `resume_pack_import`。为任务 11 提供从设置总览进入任务页并原路返回的导航动作，只传已持久化的操作/实例身份；保留 `navigation/actions.rs` 对首次设置 Downloads Drawer 的限制，不借用 Skip/Finish，也不另造补件页。
   - Evidence: <attemptDir>/task-8-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 统一任务入口、AppBar、编辑 Drawer 与选择行；实现和该项回归一起提交。
+  - [x] 复核任务导航退出与草稿保留行为：通过实际 GPUI 控件及复验；原生验收另记。
+  - [x] 阻止原子保存期间关闭窗口或退出：独立验收确认保存结果送达前拒绝，保存完成后恢复正常行为。
+  - [x] 验证现有导入抽屉的编辑和焦点契约：现有 DataPolicy Drawer 的丢弃、应用、焦点与动效通过独立 GPUI 复验；不代表后续详情和实机验收。
+  - [x] 验证选择行整行居中并保留原有语义：独立 GPUI 复验通过；现有单选、多选、只读 Card 和普通 ActionRow 不需改动。极端滚动焦点与原生验收未覆盖。
+  - [x] 厘清快速审阅与恢复入口的可交付边界：现有发现数据支撑只读详情；Java 原因和确认需共享兼容判断，缺件恢复需持久化决策和实际任务页。保留现有压缩包恢复。
+  - [x] 实现快速发现详情与原位焦点返回：实现方 GPUI 检查通过；独立复验与原生证据另记。
+  - [x] 独立复验快速详情与原有导入行为：早先快照通过 234 项定向检查与 3 项额外回归；补测后当前快照通过 8 项精确复验。仅 GPUI，非原生验收。
+  - [x] 补验第二个候选项显示自身详情：点击两项并比较资源路径行的实际换行高度，可检出总是显示首项；不验证路径逐字相同。保留动效和焦点断言。
+  - 点击根层 × 后恢复「游戏」入口焦点已通过减少动效 GPUI 复验，见 `task-8-root-close-focus-gate.md`。Linux ARM64 的六文件实机补丁已独立验证可逆，但未传输或应用；仍需确认独占检出和经授权的正常动效录制路径，见 `task-8-quick-details-linux-live-preflight.md` 与 `task-8-motion-recorder-readiness.md`。
 
-- [ ] 9. 交付新建草稿、独立选择页和 OptiFine
+- [~] 9. 交付新建草稿、独立选择页和 OptiFine — blocked by 6
   - Recommended task executor category: visual-engineering
   - 实施、约束与源码入口：crates/block-ui/src/games/game_wizard.rs、setup/library_location.rs、controls/form_select.rs、runtime/engine.rs 与 event 接收器。首屏：使用快速配置/新建游戏/导入游戏；快捷预填原版固定 26.3、独立目录、无 OptiFine，不立即创建。新建名称/MC/Mod 加载器/OptiFine/隔离策略同组列表；名字与策略走字段 Drawer，不变更已有数据。保留原生已有外观/运行/库位置设置为次级入口。MC 页：正式/快照 segmented TabBar，搜索图标在 Tab 下；主要列表不重复标题；最近 3/精确优先/跨类提示；行显示粗体 id、发布日期；切 tab 不自动选择。Loader 页当前 MC、原生 GPUI Kit 0.10.0 Select（Block form_select），类型原版/NeoForge/Fabric/Forge/Quilt；非原版才显示版本搜索及构建，最新/推荐可共存、不可点击、显示稳定性。WaitRing 14px；缓存同键保留，首次无结果禁用确认，失败重试，空结果≠失败；旧 generation 不得覆盖。两种页面只有底部使用才提交，返回撤销。OptiFine 只为原版/Forge 开放，Forge 校验具体 build；其他三者给不同禁用原因，独立页官网→单 JAR drop/chooser→校验→应用；换 MC/loader 不保留失效组合。OptiFine 的选择、校验、应用到草稿、返回及取消均不得为该 JAR 启动 Java 或执行其代码。仅在最终明确点击「创建游戏」后，安装阶段才允许对同一已校验内容运行原有 optifine.Patcher；并非启动游戏，也不得自动执行任意 JAR main。
   - 运行目标先于 Java 控件：在共享 `block-launcher/src/resolution/{platform,recipe,runtime,resolver,existing,azul}.rs` 与实际执行前校验处分开 Host 与有效 Guest Target；CLI 和桌面同源。按 `docs/add-game-compatibility-copy-review.md` 六主机矩阵：Windows 11 ARM / 可用 Rosetta 的 Mac 在支持日期前仅 AMD64；Windows 10 ARM 不给通用 AMD64，Java 8 产品限制优先；Linux ARM 只走受支持的 ARM 原生或既有适配；未来 macOS 无可用转译不承诺可启动。支持日起不因少独立 ARM classifier 额外发请求标黄。可原生的 Mac 手选 AMD64 时整条路线改 AMD64 并提示 Rosetta，非只换 JVM；Rosetta 缺失只引导玩家主动安装。详细清单按正常解析/准备读取，并把同一 target 用于 Java、库规则、natives 选择、解压/缓存键、命令及启动前复查；不得把 ARM 和 x64 本地库混用。现有 `Target::validate_execution` 在 preparation 中严格要求主客同构。仅放行经探测且产品允许的同 OS ARM64→AMD64 对；不要删除该守卫或信任序列化 recipe.target。Install/Repair、Registered 归一化、OptiFine/loader installer、缓存及已存计划重放均须重验 host/guest/JVM/natives，并在实际目标为 x64 时关闭 ARM 专属替代。失败保留原生路径；未验证可执行转译的主机不得将生成 x64 plan 显示成可启动。展示“此版本在 Block 中使用 AMD64”而不虚称该版绝无 ARM64 二进制。
@@ -164,7 +195,7 @@ Authoritative decisions: 2026-11-27 owner approved writing and independent revie
   - Evidence: <attemptDir>/task-9-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 交付新建草稿、独立选择页和 OptiFine；实现和该项回归一起提交。
 
-- [ ] 10. 统一文件拖放与本地导入页
+- [~] 10. 统一文件拖放与本地导入页 — blocked by 9
   - Recommended task executor category: deep-high
   - 实施、约束与源码入口：crates/block-ui/src/games/{import_games,modpack_import,game_wizard}.rs，先用 gpui-pre 0.3.12 的 ExternalPaths / on_drop<ExternalPaths> 对应 API（以本机 registry 签名为准）。保留原有 block-drop/src/lib.rs 的 authlib 文本事件；不复活废止的外部拖放窗口路由，不 vendor GPUI。整合包标题上方单文件 drop；选择其他文件走同一个检查入口，.zip/.mrpack 初筛后真实解析；OptiFine 仅 JAR。拒绝目录、复数、其他扩展名、区外 drop，不增加选目录入口；解析有取消/失败/恢复，文件名不是身份。发现同目录包是手动导入页的后台操作；只在已批准的发现根/Block 应用旁读取有界候选，不扫整机。Linux ARM64/Windows 实际 OS 文件拖动（非仅模拟事件）；如注册表后端不支持目标路径，记录阻塞，不绕开现有禁令。
   - Closes: GAP-1。依赖：8, 9。
@@ -172,7 +203,7 @@ Authoritative decisions: 2026-11-27 owner approved writing and independent revie
   - Evidence: <attemptDir>/task-10-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 统一文件拖放与本地导入页；实现和该项回归一起提交。
 
-- [ ] 11. 交付共享导入详情、选择与批量恢复页面
+- [~] 11. 交付共享导入详情、选择与批量恢复页面 — blocked by 4, 5, 6, 9, 10
   - Recommended task executor category: visual-engineering
   - 实施、约束与源码入口：crates/block-ui/src/games/{import_games,modpack_import}.rs、runtime/{engine,events}.rs、navigation/{actions,navigation}.rs。单个已有游戏可编辑策略、联动显示真实路径；来源风险明确确认，源路径不可随意编辑。批量入口右侧“批量添加”，下页默认选全部可用；左 checkbox 与右详情按钮独立可聚焦，返回不丢选择，零项禁提交；不可导入行可看具体原因不计数。快速抽屉只算可直接添加的已有游戏，详情只读。包/游戏共享“查看游戏导入详情”、副标题 名称 · 类型；游戏信息含路径/文件、MC、Mod 加载器、Mod 数量、其他资源、覆盖资源、隔离；单个包可编辑实例名、声明可选项及仅确需的 Plain 启动目标。编辑均用 Drawer、只读不画箭头。已证实来源展示发布信息→官方发布页/在官方发布页支持作者、作者或项目团队行就地等待/失败不阻塞；文件未知不能伪造链接。普通 ZIP 多版本分支复用批量页和逐项只读详情。提交真实进度、取消/部分失败/重启，绝不照搬 HTML 定时成功。完成时删除不再使用的 selection_card 包装，保留风险和策略功能。
   - Closes: GAP-2。依赖：4, 5, 6, 8, 9, 10。
@@ -185,7 +216,7 @@ Authoritative decisions: 2026-11-27 owner approved writing and independent revie
   - Evidence: <attemptDir>/task-11-add-game-native-parity.txt（原生交互另附 PNG/录屏、操作序列和实际数据断言）。
   - Commit: Y — 交付共享导入详情、选择与批量恢复页面；实现和该项回归一起提交。
 
-- [ ] 12. 本地化、平台证据与发行文档收口
+- [~] 12. 本地化、平台证据与发行文档收口 — blocked by 11
   - Recommended task executor category: deep-low
   - 实施、约束与源码入口：crates/block-ui/locales/{wizard,settings,modpack}.json 及消息属主、runtime/scenarios.rs、docs/{modpack-import,next-tasks,STATUS,test-platforms}.md 和 README。每个用户可见状态做 en/zh-Hans/ja、语义主题/减少动效；演示须正常动效。记录平台、架构、构建 SHA/哈希、360×720 含56px chrome。不会因元数据读取成功把游戏实际可运行标为通过。无修改范围外的账户控件、缓存或检出。
   - Closes: GAP-6。依赖：11。
@@ -195,6 +226,9 @@ Authoritative decisions: 2026-11-27 owner approved writing and independent revie
 
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE. Surface results and wait for the user's explicit okay before declaring complete.
+
+2026-11-27 本地进度：任务 1、2 已提交，任务 3 已启动。任务 2 的提交字节与独立 launcher 复验清单一致；此前 macOS ARM64 离线 `just check` 通过的快照早于任务 2 的重新提交。任务 7、8 的已验证部分仍留在工作区，原生验收未完成。以下 F1–F4 均保持开放；参见 [任务 2 提交记录](../evidence/add-game-native-parity/task-2-local-commit.md)和[此前交接记录](../evidence/add-game-native-parity/partial-closeout.md)。
+
 - [ ] F1. Plan compliance audit
 - [ ] F2. Code quality review
 - [ ] F3. Real manual QA

@@ -231,16 +231,37 @@ Exit criterion: full tasks remain readable in both themes and fitted windows, re
 
 ## Test hosts (addresses in `.env`)
 
-As of 2026-11-17, the rebuilt Linux ARM64 VM is the current test host;
-the user retired all previous test VMs. Their inventory and overlay/service
-arrangements below are historical and must not be used as current access instructions.
+The rebuilt Linux ARM64 VM was recorded on 2026-11-17. SSH access to the
+current Windows ARM64 host was verified on 2026-11-27. Use the `.env` entries
+below; the retired VMs' addresses and service arrangements are historical.
 Retirement does not record deletion of any VM or its data.
 
 | Current host | Observed environment |
 | --- | --- |
 | Linux ARM64 `LINUX_ARM64_SSH` | Debian 13, KDE Wayland with Xwayland, 4 CPUs, 3.8 GiB RAM, 228 GiB available disk. SSH, Git, Python, Spectacle, Noto CJK fonts and Secret Service packages are installed. Vulkan enumerates llvmpipe software rendering; native Block execution and credential-backend availability have not been tested. |
+| Windows ARM64 `WINDOWS_ARM64_SSH` | `passed` (2026-11-27): non-interactive SSH ran Windows PowerShell 5.1 and returned exit code 0. CIM reported Windows 11 Pro (build 26100), ARM64 processor (architecture code 12), 4 logical processors, 8 GiB visible RAM and 33.5 GiB free on C: at probe time. The PowerShell process reported `ARM64`. |
 
-The rebuilt VM has no Rust toolchain, `just`, project checkout or Java command.
+After setup on Windows ARM64, a fresh SSH session ran Git 2.56.1.windows.1,
+Rust/Cargo 1.100.0 and `just` 1.59.0. A native Rust smoke program compiled,
+linked and printed `arch=aarch64`. Git source distribution now uses the
+[D: bare repository and checkout](test-platforms.md#internal-git-source-distribution).
+For `just check` over SSH, prepend Git for Windows' `bin` directory to the
+session PATH so `just` can find `sh`. Java was not found on the SSH PATH;
+desktop launch, Minecraft and x64 translation were not tested by these probes.
+
+First Windows ARM64 `just check` at `31ec17b848`: `fmt-check` passed;
+`check-code` exited 101 while building `ring 0.17.14` because `clang` was not
+found. Clippy and tests did not run. Log: `D:/block-check-31ec17b848.log`.
+
+On the same revision, Visual Studio's ARM64 Clang 22.1.3 resolved the `ring`
+build failure. Formatting, `check-code` and Clippy passed. The default-parallel
+test build ran out of memory during compilation/linking; rerunning the full
+`just test` with `CARGO_BUILD_JOBS=1` exited 0 without changing the code or
+page file. These are results from two runs, not a single successful default
+`just check`. Logs: `D:/block-check-31ec17b848-clang-db1f12.log` and
+`D:/block-test-arm64-j1-557a7334.log`.
+
+The rebuilt Linux ARM64 VM has no Rust toolchain, `just`, project checkout or Java command.
 Install stable Rust with `rustfmt` and `clippy`, `just`, and the Linux desktop
 development packages listed in the [CI workflow](../.github/workflows/check.yml)
 before building. `pkg-config` is also missing; `xdotool` and `libsecret-tools`
@@ -257,7 +278,7 @@ and graphics tools have only been inventoried, not verified in native Block use.
 | Windows ARM64 `WINDOWS_ARM64_SSH` | Windows-on-ARM VM running on the Mac, `10.77.0.12`; same PowerShell/scheduled-task rules. C: only. Python and Git Bash are installed; the Rust platform comes from the user (decision 22) |
 | Linux AMD64 `LINUX_AMD64_VM_SSH` | VMware guest on the Windows AMD64 host, `10.77.0.22`. Start it DETACHED (WMI `Win32_Process.Create`, never as the last command of an SSH session) with `vmrun -T ws start "D:\Virtual Machines\Block-Debian-AMD64\block-debian-amd64.vmx" nogui`. Also reachable with `ssh -o ProxyJump="$WINDOWS_AMD64_SSH"`. Its login keyring relocks after a reboot. Shares the physical machine with Windows AMD64 (decision 24) |
 
-Prefer the existing checkout (`~/block-src`; `D:\block-src` on Windows AMD64) and update it with `git fetch`. Task-owned worktrees or snapshots are allowed when isolation is useful; follow [test-platform guidelines](test-platforms.md) for workspace permissions, data safety, evidence reuse and verification scope. Never copy `target/` or player data between hosts.
+Prefer an existing checkout when available. Task-owned worktrees or snapshots are allowed when isolation is useful; follow [test-platform guidelines](test-platforms.md) for workspace permissions, data safety, evidence reuse and verification scope. Never copy `target/` or player data between hosts.
 
 ## Existing Pilot work checklist
 

@@ -27,11 +27,11 @@ check without a relevant change or unresolved uncertainty.
 - Shared core or cross-cutting changes: cover affected consumers and failure
   paths, then run the full workspace checks. Use CI's native matrix rather than
   repeating the same full suite manually on every test host.
-- Native UI changes: exercise the affected page/state and actual interaction on
-  a suitable native desktop. Start on one available affected host; extend to
-  other OSes, display backends or architectures where the changed dependency,
-  platform branch or observed symptom makes their behavior relevant. A
-  representative result is not a pass for untested platforms.
+- Native UI changes: before delivery, verify the affected pages, states and
+  interactions on both Linux ARM64 and Windows AMD64 native desktops. Record
+  each host's results separately, including any blocked checks. During
+  iteration, start on one host. Extend coverage to other platforms when the
+  changed dependency, platform branch or observed symptom calls for it.
 - OS integration, packaging and architecture-specific changes: test the actual
   affected target and artifact. Cross-compilation establishes build evidence,
   not native execution. An OS VM can establish launcher interaction, but cannot
@@ -80,6 +80,61 @@ is different from copying build caches. Use task-owned data stores for fixtures;
 never overwrite real worlds, configuration, source installations or credentials.
 Do not put secrets in command text, logs or evidence. Test access does not
 authorize destructive cleanup, publication or landing on a shared branch.
+
+## Internal Git source distribution
+
+The Mac keeps its GitHub `origin` unchanged. For internal testing, push the
+selected committed revision to `refs/heads/test` on each intended test remote:
+
+| Mac remote | SSH entry in `.env` | Host-local bare repository | Build checkout |
+| --- | --- | --- | --- |
+| `test-linux-amd64` | `LINUX_AMD64_SSH` | `~/block-test.git` | `~/block-test-src` |
+| `test-linux-arm64` | `LINUX_ARM64_SSH` | `~/block-test.git` | `~/block-test-src` |
+| `test-windows-amd64` | `WINDOWS_AMD64_SSH` | `D:/block-test.git` | `D:/block-test-src` |
+| `test-windows-arm64` | `WINDOWS_ARM64_SSH` | `D:/block-test.git` | `D:/block-test-src` |
+
+For the Windows ARM64 remote, the Mac's per-remote `receivepack` and `uploadpack`
+settings invoke `powershell.exe -NoProfile -Command git-receive-pack` and
+`powershell.exe -NoProfile -Command git-upload-pack` respectively. The default
+SSH shell otherwise treats Git's single quotes as part of the D: path.
+
+On the Mac, run `git push --no-follow-tags <test-remote>
+<full-commit-sha>:refs/heads/test` for each intended host. If a push is not a
+fast-forward, stop rather than force-pushing. Do not mirror all refs.
+
+The build checkout on each host uses its own local bare repository as `origin`.
+Before building, check `git status --porcelain` and stop if it reports changes.
+Run `git fetch origin`, `git switch --detach <full-commit-sha>` and
+`git rev-parse HEAD`; proceed only when `HEAD` matches the intended SHA. Git
+push transfers committed history, not uncommitted work. This route covers
+source distribution only, not Cargo dependency downloads.
+
+### Post-delivery Git cleanup and sync
+
+After delivering a final commit, sync all listed test remotes and their
+existing build checkouts to that exact SHA, even if a host was not needed for
+verification. Before changing a checkout, confirm it is not in use and inspect
+its staged, unstaged, and untracked changes. Clear only delivery leftovers you
+can verify are already captured in committed history; use a named stash
+(including untracked files when needed) to keep the cleanup reversible. If
+anything is unrelated or cannot be verified, leave the checkout untouched and
+report it as blocked. Do not remove ignored files, caches, or test data.
+
+Use the internal `refs/heads/test` push, fetch, and detached checkout above;
+do not force-push. Confirm each test ref and checkout `HEAD` match the final
+SHA and `git status --porcelain --untracked-files=all` is empty. Report the
+result for each host, including any unreachable or blocked host.
+
+## AMD64 desktop tools
+
+- Linux (`LINUX_AMD64_SSH`): load `~/.cargo/env` explicitly for non-interactive
+  builds. For the X11 desktop, use `xdotool` for input, `wmctrl -m` to check
+  the window manager, and `maim -i <xid> <file.png>` for window capture.
+  Verify the current display and window PID before acting. Use `strace` on
+  test-owned processes when needed.
+- Windows (`WINDOWS_AMD64_SSH`): launch GUI checks in the logged-in desktop via
+  a one-off interactive scheduled task, match the window by PID, and unregister
+  the task afterward.
 
 ## Reuse and report evidence
 

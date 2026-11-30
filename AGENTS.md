@@ -19,6 +19,7 @@
 ## Verification and evidence
 
 - Reuse the existing Block checkout on the workstation and each test host. Do not create additional Git worktrees, clones, or separate source directories for Block work or verification. See [test-platform guidelines](docs/test-platforms.md).
+- After delivery, clean and sync every Block test checkout using the [post-delivery Git procedure](docs/test-platforms.md#post-delivery-git-cleanup-and-sync).
 - During long-running tasks on macOS, temporarily inhibit automatic sleep with a task-owned process. Release the inhibitor when the task completes, is cancelled or pauses for user input; preserve the user's permanent power settings and other sessions' inhibitors.
 - Use the [justfile](justfile) as the command source of truth. `just check` is the full formatting, type-check, Clippy and test sequence; use focused package tests while iterating. Preserve `--locked` for builds and checks unless intentionally updating dependencies.
 - Select test hosts and verification depth by the changed contract, following [test-platform guidelines](docs/test-platforms.md). Reuse unaffected evidence; a documentation change or a focused native check does not require a fresh full-platform matrix.
@@ -27,7 +28,7 @@
 - Keep platform, CPU architecture, Minecraft version and Loader evidence explicit. Do not generalize a host result to other targets. Use [current status](docs/STATUS.md) for recorded compatibility limits, not assumptions.
 - Tests should protect observable contracts against credible regressions. Extend existing coverage before duplicating it, exercise the real implementation rather than a copy, and confirm regression tests fail before the fix when practical. Prefer established dependency boundaries over test-only production interfaces.
 - For UI changes, verify the actual native behavior affected. Use semantic theme roles rather than borrowing visually similar tokens; fix layout or font-metric causes rather than hiding clipping with cosmetic offsets. Record any native verification that could not be performed.
-- Run native UI verification on Linux ARM64. Another host's build, tests or screenshots do not replace that UI evidence.
+- Before delivering a native UI change, verify the affected behavior on both Linux ARM64 and Windows AMD64. Record the native result for each host. Builds and CI checks do not replace desktop interaction evidence.
 - Use official registry releases of GPUI; do not vendor third-party libraries. Check Chinese and Japanese text with Block's [Linux native shaping regression](crates/block-ui/src/overlays/cjk_wrapping_tests.rs): preserve text and grapheme boundaries at all tested widths and check punctuation at the rendered Drawer width. Extremely narrow lines follow upstream GPUI behavior; do not rewrite localized text or fonts to change it.
 - Reused QA scenes can retain old executable hardlinks. Match the running executable's hash to the intended build; source transfers must not leave timestamps that let Cargo reuse an obsolete binary.
 
