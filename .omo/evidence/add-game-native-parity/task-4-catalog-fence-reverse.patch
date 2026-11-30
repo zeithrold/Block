@@ -1,0 +1,40 @@
+--- crates/block-launcher/src/catalog/storage.rs
++++ crates/block-launcher/src/catalog/storage.rs
+@@ -1,6 +1,4 @@
+ //! Atomic catalog section updates; all game data survives metadata deletion.
+-#[cfg(test)]
+-pub(super) mod fence;
+ use super::game_directory::{open_lock, reject_symlink};
+ use super::validation::validate_snapshot;
+ use super::{
+@@ -136,8 +134,6 @@
+                 state.instances.iter().any(|item| item.id == id),
+                 "instance no longer exists"
+             );
+-            #[cfg(test)]
+-            fence::revoke(&self.root, id)?;
+             state.instances.retain(|item| item.id != id);
+             Ok(())
+         })
+--- crates/block-launcher/src/catalog/creation.rs
++++ crates/block-launcher/src/catalog/creation.rs
+@@ -235,8 +235,6 @@
+         instance.validate()?;
+         let mut prepared = None;
+         let result = self.transaction(true, |state| {
+-            #[cfg(test)]
+-            super::storage::fence::require_ordinary(&self.root, &instance.id)?;
+             if operation_id.is_some()
+                 && let Some(existing) = state.instances.iter().find(|item| item.id == instance.id)
+             {
+--- crates/block-launcher/src/modpack/batch.rs
++++ crates/block-launcher/src/modpack/batch.rs
+@@ -12,7 +12,7 @@
+ #[cfg(test)]
+ pub(super) mod copy;
+ #[cfg(test)]
+-pub(crate) mod operation;
++mod operation;
+ mod profile_evidence;
+ mod profile_members;
+ mod projection;

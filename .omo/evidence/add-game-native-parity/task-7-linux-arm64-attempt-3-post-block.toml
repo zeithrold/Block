@@ -1,0 +1,3 @@
+[storage]
+library = "/var/tmp/block-r7-a3-2du9cqn7/data/games"
+cache = "/var/tmp/block-r7-a3-2du9cqn7/data/qa-cache"

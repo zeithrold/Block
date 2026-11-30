@@ -1,0 +1,539 @@
+diff --git a/crates/block-ui/locales/wizard.json b/crates/block-ui/locales/wizard.json
+index b8ef34d6e23ced6fbda9fc93588146f34ddac02c..49a45e0831e626a3b72cb0ce6b007f4c67695c09 100644
+--- a/crates/block-ui/locales/wizard.json
++++ b/crates/block-ui/locales/wizard.json
+@@ -871,6 +871,17 @@
+     "ja": "このゲームをインポートできませんでした。詳細を確認して再試行してください: %{detail}"
+   },
+   "import.header.choose": {"en": "Choose a source.", "zh-Hans": "选择来源。", "ja": "ソースを選択してください。"},
++  "import.quick.title": {"en": "Discovered games", "zh-Hans": "已发现的游戏", "ja": "見つかったゲーム"},
++  "import.quick.subtitle": {"en": "Choose a game to see its details. Nothing is added yet.", "zh-Hans": "选择游戏查看详情。此处不会添加游戏。", "ja": "ゲームを選ぶと詳細を確認できます。まだ追加されません。"},
++  "import.quick.details": {"en": "Game details", "zh-Hans": "游戏详情", "ja": "ゲームの詳細"},
++  "import.quick.manual": {"en": "Add manually", "zh-Hans": "手动添加", "ja": "手動で追加"},
++  "import.quick.resources": {"en": "Game files: %{path}", "zh-Hans": "游戏文件：%{path}", "ja": "ゲームファイル：%{path}"},
++  "import.quick.evidence": {"en": "Detected game data mode: %{evidence}", "zh-Hans": "检测到的游戏数据模式：%{evidence}", "ja": "検出されたゲームデータのモード：%{evidence}"},
++  "import.quick.unknown": {"en": "Unknown", "zh-Hans": "未知", "ja": "不明"},
++  "import.quick.configured_version": {"en": "Configured version: %{version}", "zh-Hans": "配置的版本：%{version}", "ja": "設定されたバージョン：%{version}"},
++  "import.quick.local_version": {"en": "Local version: %{version}", "zh-Hans": "本地版本：%{version}", "ja": "ローカルバージョン：%{version}"},
++  "import.quick.minecraft_version": {"en": "Minecraft version: %{version}", "zh-Hans": "Minecraft 版本：%{version}", "ja": "Minecraft バージョン：%{version}"},
++  "import.quick.java_runtime": {"en": "Java runtime — Not checked", "zh-Hans": "Java 运行环境：未检查", "ja": "Java ランタイム：未確認"},
+   "import.header.select": {"en": "Select instances to add.", "zh-Hans": "选择要添加的实例。", "ja": "追加するインスタンスを選択してください。"},
+   "import.header.importing": {"en": "Importing games", "zh-Hans": "正在导入游戏", "ja": "ゲームをインポート中"},
+   "import.header.saved_individually": {"en": "Completed games are saved individually.", "zh-Hans": "完成的游戏会分别保存。", "ja": "完了したゲームは個別に保存されます。"},
+diff --git a/crates/block-ui/src/games/import_games.rs b/crates/block-ui/src/games/import_games.rs
+index 7144f7d6ff9924b3e143862c0578a62843821bc1..e3d99b123df232e0980913c32fec8e75d0c9090f 100644
+--- a/crates/block-ui/src/games/import_games.rs
++++ b/crates/block-ui/src/games/import_games.rs
+@@ -31,10 +31,15 @@
+ };
+ use crate::Language;
+ 
++#[path = "quick_import.rs"]
++mod quick_import;
++
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub(super) enum Page {
+     #[default]
+     Sources,
++    Quick,
++    QuickDetails(String),
+     List,
+     Progress,
+     Results,
+@@ -43,6 +48,7 @@
+ 
+ #[derive(Clone, Debug)]
+ pub(super) enum Action {
++    OpenQuickDetails(String),
+     OpenDataPolicy(String),
+     SelectDataPolicy(String, DataPolicy),
+     ApplyDataPolicy(String),
+@@ -117,6 +123,8 @@
+     confirmed: BTreeMap<String, DataConfirmation>,
+ 
+     policy_focus: Option<gpui::FocusHandle>,
++    quick_focus: RefCell<BTreeMap<String, gpui::FocusHandle>>,
++    quick_opener: Option<gpui::FocusHandle>,
+     radio_focus: RefCell<std::collections::HashMap<String, gpui::FocusHandle>>,
+     adjust_focus: RefCell<BTreeMap<String, gpui::FocusHandle>>,
+     pub submitted: Vec<String>,
+@@ -126,6 +134,7 @@
+     pub scroll: ScrollHandle,
+     pub source_scroll: ScrollHandle,
+     pub list_scroll: ScrollHandle,
++    quick_scroll: ScrollHandle,
+ 
+     pub error: Option<crate::i18n::UiText>,
+ }
+@@ -143,6 +152,8 @@
+             confirmed: BTreeMap::new(),
+ 
+             policy_focus: None,
++            quick_focus: RefCell::new(BTreeMap::new()),
++            quick_opener: None,
+             radio_focus: RefCell::new(std::collections::HashMap::new()),
+             adjust_focus: RefCell::new(BTreeMap::new()),
+             submitted: Vec::new(),
+@@ -152,6 +163,7 @@
+             scroll: ScrollHandle::new(),
+             source_scroll: ScrollHandle::new(),
+             list_scroll: ScrollHandle::new(),
++            quick_scroll: ScrollHandle::new(),
+ 
+             error: None,
+         }
+@@ -237,7 +249,10 @@
+     }
+ 
+     fn can_submit(&self) -> bool {
+-        if self.running || self.discovery.is_some() {
++        if self.running
++            || self.discovery.is_some()
++            || matches!(self.pages.active(), Page::Quick | Page::QuickDetails(_))
++        {
+             return false;
+         }
+         let selected = self
+@@ -455,6 +470,12 @@
+ 
+     pub(super) fn chrome(&self, language: Language) -> (String, String, f32) {
+         match self.pages.active() {
++            Page::Quick => (
++                tr!(language, "import.quick.title"),
++                tr!(language, "import.quick.subtitle"),
++                560.,
++            ),
++            Page::QuickDetails(_) => (tr!(language, "import.quick.details"), String::new(), 620.),
+             Page::Sources => (
+                 tr!(language, "surface.import_games"),
+                 tr!(language, "import.header.choose"),
+@@ -567,6 +588,7 @@
+                 | Action::View(_)
+                 | Action::All
+                 | Action::OpenDataPolicy(_)
++                | Action::OpenQuickDetails(_)
+                 | Action::SelectDataPolicy(_, _)
+                 | Action::Back,
+             ) => state.running,
+@@ -706,6 +728,7 @@
+         _window: &mut Window,
+         _cx: &mut Context<'_, Self>,
+     ) {
++        self.shell.import_games.quick_opener = None;
+         if !self.setup_incomplete() {
+             self.shell.import_games.discovery = None;
+         }
+@@ -721,6 +744,7 @@
+         cx: &mut Context<'_, Self>,
+     ) {
+         match action {
++            Action::OpenQuickDetails(id) => self.open_quick_details(id, window, cx),
+             Action::OpenDataPolicy(id) => {
+                 let now = cx.background_executor().now();
+                 let reduced = self.motion_preferences().reduced();
+@@ -802,6 +826,9 @@
+                 let state = &mut self.shell.import_games;
+                 state.pages.back(MotionTime { now, reduced });
+                 if let Some(focus) = state.policy_focus.take() {
++                    focus.focus(window, cx);
++                }
++                if let Some(focus) = state.quick_opener.take() {
+                     focus.focus(window, cx);
+                 }
+             }
+@@ -1578,6 +1605,16 @@
+             window,
+             |page, active| {
+                 let (id, scroll, content) = match page {
++                    Page::Quick => (
++                        "quick-discovery",
++                        &state.quick_scroll,
++                        self.render_quick_discovery(active, cx),
++                    ),
++                    Page::QuickDetails(id) => (
++                        "quick-game-detail",
++                        &state.scroll,
++                        self.render_quick_details(id, active, cx),
++                    ),
+                     Page::Sources => (
+                         "import-sources-content",
+                         &state.source_scroll,
+@@ -1611,14 +1648,19 @@
+     ) -> gpui::AnyElement {
+         let state = &self.shell.import_games;
+         let language = self.language();
+-        let selected_count = state
+-            .eligible_ids()
+-            .iter()
+-            .filter(|id| state.selected.contains(*id))
+-            .count();
+         let body = self.render_import_pages(window, cx);
+         let mut footer = div().flex().flex_col().gap_2();
+-        if state.running {
++        if matches!(state.pages.active(), Page::Quick | Page::QuickDetails(_)) {
++            if state.pages.active() == &Page::Quick {
++                footer = footer.child(self.button_with_variant(
++                    "quick-manual-add",
++                    tr!(language, "import.quick.manual"),
++                    UiAction::ImportGames(Action::New),
++                    ButtonVariant::Primary,
++                    cx,
++                ));
++            }
++        } else if state.running {
+             footer = footer
+                 .child(self.button(
+                     "import-stop",
+@@ -1677,7 +1719,11 @@
+                 cx,
+             ));
+         } else {
+-            let n = selected_count;
++            let n = state
++                .eligible_ids()
++                .iter()
++                .filter(|id| state.selected.contains(*id))
++                .count();
+             if state.pages.active() == &Page::Sources {
+                 footer = footer.child(self.button_with_variant(
+                     "import-new",
+diff --git a/crates/block-ui/src/games/quick_import.rs b/crates/block-ui/src/games/quick_import.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b4d405f844aeaa94e63668251e2bba047fa9bea
+--- /dev/null
++++ b/crates/block-ui/src/games/quick_import.rs
+@@ -0,0 +1,255 @@
++//! Read-only first-run pages within the existing Import Games Drawer.
++use super::{
++    Action, Block, Drawer, DrawerPages, GameCandidate, GameDataEvidence, MotionTime, Page, Surface,
++    UiAction, source_label,
++};
++use crate::{
++    Language,
++    action_list::{ActionAppearance, ActionCopy, ActionDestination, ActionMenuList, ActionRow},
++    design::Icon,
++    note,
++};
++use gpui::{
++    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
++    ScrollHandle, Styled as _, Window, div,
++};
++
++impl Block {
++    pub(crate) fn import_drawer_in_quick_detail(&self, revision: usize) -> bool {
++        self.shell.surfaces.top().is_some_and(|layer| {
++            layer.revision == revision && matches!(layer.kind, Surface::Drawer(Drawer::ImportGames))
++        }) && matches!(
++            self.shell.import_games.pages.active(),
++            Page::QuickDetails(_)
++        )
++    }
++
++    pub(crate) fn open_quick_import(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
++        let state = &mut self.shell.import_games;
++        state.pages = DrawerPages::new(Page::Quick);
++        state.quick_scroll = ScrollHandle::new();
++        state.quick_focus.get_mut().clear();
++        state.quick_opener = None;
++        self.shell
++            .surfaces
++            .trigger_focus("setup-game", cx)
++            .focus(window, cx);
++        self.shell
++            .surfaces
++            .open(Surface::Drawer(Drawer::ImportGames), window, cx);
++    }
++
++    pub(super) fn open_quick_details(
++        &mut self,
++        id: String,
++        window: &mut Window,
++        cx: &mut Context<'_, Self>,
++    ) {
++        if !self
++            .shell
++            .surfaces
++            .top()
++            .is_some_and(|layer| matches!(layer.kind, Surface::Drawer(Drawer::ImportGames)))
++        {
++            return;
++        }
++        let time = MotionTime {
++            now: cx.background_executor().now(),
++            reduced: self.motion_preferences().reduced(),
++        };
++        let state = &mut self.shell.import_games;
++        if state.pages.active() != &Page::Quick
++            || !state.report.as_ref().is_some_and(|report| {
++                report
++                    .candidates
++                    .iter()
++                    .any(|candidate| candidate.id == id && state.can_import(candidate))
++            })
++        {
++            return;
++        }
++        state.quick_opener = state.quick_focus.borrow().get(&id).cloned();
++        state.scroll = ScrollHandle::new();
++        state.pages.push(Page::QuickDetails(id), time);
++        self.shell
++            .surfaces
++            .trigger_focus("quick-detail-content", cx)
++            .focus(window, cx);
++    }
++
++    pub(super) fn render_quick_discovery(
++        &self,
++        active: bool,
++        cx: &Context<'_, Self>,
++    ) -> AnyElement {
++        let state = &self.shell.import_games;
++        let language = self.language();
++        let candidates = state
++            .report
++            .iter()
++            .flat_map(|report| &report.candidates)
++            .filter(|candidate| state.can_import(candidate));
++        if state.remaining_imports() == 0 {
++            return note(tr!(language, "import.source.none")).into_any_element();
++        }
++        ActionMenuList::render(
++            self.palette,
++            candidates.map(|candidate| {
++                let id = candidate.id.clone();
++                let focus = state
++                    .quick_focus
++                    .borrow_mut()
++                    .entry(id.clone())
++                    .or_insert_with(|| cx.focus_handle())
++                    .clone();
++                ActionRow::new(
++                    format!("quick-details-{id}"),
++                    ActionCopy {
++                        title: candidate.name.clone().into(),
++                        description: source_label(candidate.source, language).into(),
++                    },
++                    ActionAppearance {
++                        palette: self.palette,
++                        icon: Icon::Games,
++                        destination: ActionDestination::Forward,
++                        state: super::ControlState {
++                            disabled: !active,
++                            ..Default::default()
++                        },
++                    },
++                    cx.listener(move |view, (), window, cx| {
++                        view.handle(
++                            UiAction::ImportGames(Action::OpenQuickDetails(id.clone())),
++                            window,
++                            cx,
++                        );
++                    }),
++                )
++                .track_focus(&focus)
++            }),
++        )
++        .into_any_element()
++    }
++
++    pub(super) fn render_quick_details(
++        &self,
++        id: &str,
++        active: bool,
++        cx: &Context<'_, Self>,
++    ) -> AnyElement {
++        let language = self.language();
++        let candidate = self.shell.import_games.report.as_ref().and_then(|report| {
++            report
++                .candidates
++                .iter()
++                .find(|candidate| candidate.id == id)
++        });
++        let content = div().id("quick-detail-content").flex().flex_col().gap_3();
++        let content = if active {
++            content.track_focus(
++                &self
++                    .shell
++                    .surfaces
++                    .trigger_focus("quick-detail-content", cx),
++            )
++        } else {
++            content
++        };
++        let Some(candidate) = candidate else {
++            return content
++                .child(note(tr!(language, "import.source.none")))
++                .into_any_element();
++        };
++        content
++            .child(div().text_lg().child(candidate.name.clone()))
++            .children(
++                candidate_facts(candidate, language)
++                    .into_iter()
++                    .map(|(id, value)| {
++                        div()
++                            .id(id)
++                            .debug_selector(move || id.into())
++                            .whitespace_normal()
++                            .child(value)
++                    }),
++            )
++            .into_any_element()
++    }
++}
++
++fn candidate_facts(candidate: &GameCandidate, language: Language) -> Vec<(&'static str, String)> {
++    let (evidence, data_path) = match &candidate.data {
++        GameDataEvidence::Shared { directory } => {
++            (tr!(language, "import.policy.shared"), Some(directory))
++        }
++        GameDataEvidence::Isolated { directory } => {
++            (tr!(language, "import.policy.isolated"), Some(directory))
++        }
++        GameDataEvidence::Unknown => (tr!(language, "import.quick.unknown"), None),
++    };
++    let mut facts = vec![
++        ("quick-source", source_label(candidate.source, language)),
++        (
++            "quick-resource-path",
++            tr!(
++                language,
++                "import.quick.resources",
++                path = candidate.resource_directory.display()
++            ),
++        ),
++        (
++            "quick-data-evidence",
++            tr!(language, "import.quick.evidence", evidence = evidence),
++        ),
++    ];
++    if let Some(path) = data_path {
++        facts.push(("quick-data-path", path.display().to_string()));
++    }
++    if let Some(version) = &candidate.configured_version {
++        facts.push((
++            "quick-configured-version",
++            tr!(
++                language,
++                "import.quick.configured_version",
++                version = version
++            ),
++        ));
++    }
++    if let Some(version) = candidate.version_id.as_deref() {
++        facts.push((
++            "quick-local-version",
++            tr!(language, "import.quick.local_version", version = version),
++        ));
++    }
++    if let Some(version) = &candidate.minecraft_version {
++        facts.push((
++            "quick-minecraft-version",
++            tr!(
++                language,
++                "import.quick.minecraft_version",
++                version = version
++            ),
++        ));
++    }
++    facts.push((
++        "quick-java-runtime",
++        tr!(language, "import.quick.java_runtime"),
++    ));
++    let loader = candidate.loader.as_ref().map_or_else(
++        || tr!(language, "import.unknownLoader"),
++        |loader| match &loader.version {
++            Some(version) => format!("{:?} {version}", loader.kind),
++            None => format!("{:?}", loader.kind),
++        },
++    );
++    facts.push(("quick-loader", loader));
++    for (id, diagnostic) in [
++        ("quick-unsupported-reason", &candidate.unsupported_reason),
++        ("quick-metadata-warning", &candidate.metadata_warning),
++    ] {
++        if let Some(diagnostic) = diagnostic {
++            facts.push((id, diagnostic.clone()));
++        }
++    }
++    facts
++}
+diff --git a/crates/block-ui/src/overlays/drawer.rs b/crates/block-ui/src/overlays/drawer.rs
+index 5463d47fa66b8ff20d269146ad6417dd5fb2b5d7..685b24b7b8c5420c7a52e110f46e721f242f3fef 100644
+--- a/crates/block-ui/src/overlays/drawer.rs
++++ b/crates/block-ui/src/overlays/drawer.rs
+@@ -213,7 +213,12 @@
+         let now = cx.background_executor().now();
+         drag.update(f32::from(event.position.y), now);
+         if drag.release(now, active.height) {
+-            active.offset = drag.offset();
++            let quick_detail = active.owner.upgrade().is_some_and(|owner| {
++                owner
++                    .read(cx)
++                    .import_drawer_in_quick_detail(active.revision)
++            });
++            active.offset = if quick_detail { 0. } else { drag.offset() };
+             let owner = active.owner.clone();
+             let revision = active.revision;
+             // Closing updates both product and presentation; settle this borrow
+@@ -595,7 +600,10 @@
+                             .children(slots.leading.map(button))
+                             .child(frame.title_row())
+                             .children(slots.trailing.map(button))
+-                            .child(close),
++                            .children(
++                                (!owner.read(cx).import_drawer_in_quick_detail(revision))
++                                    .then_some(close),
++                            ),
+                     )
+                     .child(
+                         div()
+diff --git a/crates/block-ui/src/overlays/overlays.rs b/crates/block-ui/src/overlays/overlays.rs
+index 6edf6ba1cc80d6ec015c726951c4b132b0d0e5a6..60db26f98a2e65dfccc3a0e9e5f9c9d881ad4866 100644
+--- a/crates/block-ui/src/overlays/overlays.rs
++++ b/crates/block-ui/src/overlays/overlays.rs
+@@ -529,6 +529,14 @@
+         window: &mut Window,
+         cx: &mut Context<'_, Self>,
+     ) {
++        if self.import_drawer_in_quick_detail(revision) {
++            self.handle(
++                crate::UiAction::ImportGames(crate::import_games::Action::Back),
++                window,
++                cx,
++            );
++            return;
++        }
+         let Some(index) = self
+             .shell
+             .surfaces
+diff --git a/crates/block-ui/src/setup/first_run.rs b/crates/block-ui/src/setup/first_run.rs
+index d0c7b7fa1237dfa97b4ef73c49f4d9bce8f4971c..835c0b79c0860bcc8071c7c660470ba3eddb2e64 100644
+--- a/crates/block-ui/src/setup/first_run.rs
++++ b/crates/block-ui/src/setup/first_run.rs
+@@ -439,7 +439,7 @@
+             }
+             Action::Game => {
+                 if matches!(self.first_run_scan(self.language()), Some(Scan::Found(_))) {
+-                    self.open_import_games(window, cx);
++                    self.open_quick_import(window, cx);
+                 } else {
+                     self.enter_setup_game_choice(cx);
+                 }
+@@ -1007,8 +1007,14 @@
+                     self.palette.muted
+                 },
+             ));
+-        self.setup_action_row(id, copy, icon, UiAction::FirstRun(action), false, cx)
+-            .description(
++        let game = matches!(action, Action::Game);
++        let row = self.setup_action_row(id, copy, icon, UiAction::FirstRun(action), false, cx);
++        let row = if game {
++            row.track_focus(&self.shell.surfaces.trigger_focus(id, cx))
++        } else {
++            row
++        };
++        row.description(
+                 div()
+                     .flex()
+                     .flex_col()

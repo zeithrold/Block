@@ -1,0 +1,37 @@
+# Row 4 gate: standalone per-volume peak arithmetic — November 28, 2026
+
+**recommendation: APPROVE — `capacity.rs` on the reviewed bytes only.**  
+**blockers: `[]`**
+
+**originalIntent:** Avoid admitting a batch on the assumption that compressed or projected output is all the storage it needs. This slice evaluates the additional live bytes on each pool, given a serial allocation schedule and capacity snapshot.  
+**desiredOutcome:** Coexisting allocations sharing a pool add together, completed siblings remain charged, expired temporaries do not, and a short, unknown or unrepresentable requirement cannot pass.  
+**userOutcomeReview:** The arithmetic meets that contract. No Block import currently calls it. This is neither integrated preflight nor acceptance of row 4, row-3 commit status, or any player-facing behavior.
+
+## Independent runs
+
+Existing Block checkout, Darwin arm64, `rustc 1.99.0 (b940084d7 2026-09-28)`. Ran `rustc --test --edition 2024 -D warnings crates/block-launcher/src/modpack/batch/capacity.rs -o "$d/tests"` and `"$d/tests"`: **5 passed, 0 failed, 0 ignored, 0 filtered**. Scoped `rustfmt --edition 2024 --check` passed. A separate observer compiled from stdin via `rustc -O --edition 2024 -D warnings - -o "$d/observer"` imported the checkout source with `#[path]`; it called both functions and asserted exact results against hand-calculated values. Both binaries exited 0.
+
+| Criterion | Independent input and observed result (bytes) |
+|---|---|
+| Same-pool coalescing, carry, expiry across a gap, peak | Use IDs A=23, B=41; pairs are `(new retained, temporary)`. Stage 0: A(17,36), B(3,1), A(8,24) → A=85, B=4. Stage 1: only B(5,100) → B=108. Stage 2: only A(54,9) → A=88: the earlier 25 retained bytes still count; the 60 temporary bytes do not. Stage 3: A(0,2), B(30,0) → live totals 81 and 38. Asserted first-stage map and full peak map, **A=88, B=108**, neither last-stage totals nor sum of stage peaks. |
+| Snapshot decisions per affected pool | For those peaks, available A=16,777,304 and B=16,777,324 → `Ok(())`. With A still exact and B=16,777,323 → `Shortage { volume: 41, required: 16777324, available: 16777323 }`. With the B entry absent → `Unknown(41)`. This charges one 16 MiB margin per pool, not per path. |
+| Temporary spanning caller-defined stages | A(0,53), then A(40,53), then A(5,0) → **93**. Omitting the repeated 53 in the middle stage → **53**. The latter result is correct for that input but underestimates the former physical schedule. |
+| Checked arithmetic and boundary controls | With M=`u64::MAX`: B retained M−2 then 3 across a B-free stage; B same-stage temporary M−11 plus 12; B combined retained M−41 plus temporary 42: each returned `PeakOverflow(41)`. B temporary M, then A(1,1), then B retained M returned peaks B=M, A=2 without false overflow. At B available M, peak M−16,777,216 passed and the next byte returned `CapacityError::Overflow(41)`. |
+
+**Caller contract:** `StageAllocation` describes a per-stage peak: `retained` is newly allocated once and remains live; `temporary` is stage-local, not an allocation handle that the calculator tracks until release. As the claim specifies, a caller must group overlapping work into one stage or supply the live temporary footprint in *every* overlapping stage, including overlaps with other work on that pool. It must map aliases to the same ID, include rounding/entry overhead, and not count a same-volume move as a second copy or credit already allocated bytes. There is no caller to verify for any of those duties. Equality passes a supplied snapshot only; it reserves nothing.
+
+## Checked artifacts and isolation
+
+- Read `.omo/plans/add-game-native-parity.md` row 4 and, in `.omo/evidence/add-game-native-parity/`, the full `task-4-source-capacity-contract.md`, `task-4-recovery-contract.md`, and `task-4-volume-peak-claim.md`. Compared the independent inputs to the capacity sections rather than treating examples in the contracts as executions.
+- Reviewed the entire added-file surface `crates/block-launcher/src/modpack/batch/capacity.rs`: SHA-256 `ff5e46015e1d468e247353e84b35b72eaa00e822fa6a92935c44d9f9631204e4` before and after execution. Read the adjacent `budget.rs` and compared its hash before and after to `task-4-output-budget-gate.md`: `8543ac9bb226c0220a4488b55663f47c30d01eac6141f8a263adafa5d78b3b23`.
+- Matched `task-3-target-evidence-reviewed-manifest.sha256` to `task-3-target-evidence-gate.md`: SHA-256 `2255ed2831dd452729e6223c9d0d5e497f766cb76a28077f45768d287f03d82a`; 22 distinct paths. `shasum -a 256 -c` reported **OK on every listed file** both before and after, including `modpack/mod.rs` and both reviewed UI paths. Read the actual parent module: it declares no `batch` or `capacity`. Searching `crates` outside `capacity.rs` found no capacity/budget source path, batch/capacity/budget module declaration, or reference to `StageAllocation`, `additional_peaks` or `check_snapshot`. This is a byte and wiring check, not a Git-history claim.
+
+## Programming and overfit review
+
+Consulted installed `programming` (Rust and testing references, including `junk-classes.md`) and `remove-ai-slops`. Direct review: retain all five source tests. In source order they distinguish shared versus split pool IDs for independent copies, early overlap versus cumulative or final-only allocation, exact versus insufficient versus absent capacity, retained/temporary/combined overflow, and overflow introduced solely by the margin. Each calls actual arithmetic with a fixed external expectation; none verifies a deletion/removal, compares a value to itself, mirrors internal bookkeeping, echoes a mock, or repeats another test without a distinct failure. They do **not** demonstrate actual overrides, baselines, or seeds being written. The scoped installed `check-test-junk.ts` reported no findings.
+
+The pure, borrowed schedule and supplied map keep filesystem effects outside the decision. The stage index only resets the volume's temporary total on its next visit; the retained total and maximum survive. Checked adds and volume-specific errors cover representability without a second validation pass. No needless production extraction, parsing, normalization, wrapper, test-only hook, or dependency. The 154-line skill count excludes `#` lines (166 nonblank/non-comment lines including Rust attributes); both are below 250.
+
+**Evidence gaps:** No separate code-review report, prior manual QA matrix, or notepad path was supplied for this capacity slice. The executor receipt describes mutation checks, not explicit coverage of both skill perspectives and all overfit classes. I cannot attribute that coverage to a previous reviewer; the direct review and numerical matrix above are the basis for this decision. I did not replay the executor's mutations. Actual volume identification, schedule construction, allocation estimates, free-space sampling, recheck/ENOSPC, extraction, publication, recovery, and native UI were not exercised and remain outside this approval.
+
+**Cleanup:** Deleted the two reviewer binaries `tests` and `observer` under `/private/tmp/block-volume-gate.KPexVx8x`; `rmdir` succeeded and absence checks for the entry and symlink both passed. No long run, inhibitor, background task, game data, disk-capacity probe, Cargo run, product edit, Git operation, staging, commit, additional checkout, or remote. Toolkit status returned `ULW_LOOP_PLAN_MISSING`, `currentAttemptDir` undefined; this explicitly assigned report is the only durable reviewer write.

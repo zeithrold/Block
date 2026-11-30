@@ -1,0 +1,69 @@
+--- crates/block-launcher/src/modpack/archive.rs
++++ crates/block-launcher/src/modpack/archive.rs
+@@ -353,19 +353,14 @@
+         first,
+         "versions" | "libraries" | "assets" | "runtime" | "runtimes" | "jre" | "java"
+-    ) || launcher_private(first)
++    ) || first.starts_with("launcher_")
++        || first.starts_with(".block-")
+     {
+         return true;
+     }
+-    !directory && !path.contains('/') && (first.ends_with(".jar") || script_or_executable(first))
+-}
+-
+-pub(super) fn launcher_private(name: &str) -> bool {
+-    name.starts_with("launcher_") || name.starts_with(".block-")
+-}
+-
+-pub(super) fn script_or_executable(name: &str) -> bool {
+-    [".exe", ".bat", ".cmd", ".ps1", ".sh"]
+-        .iter()
+-        .any(|extension| name.ends_with(extension))
++    !directory
++        && !path.contains('/')
++        && [".exe", ".jar", ".bat", ".cmd", ".ps1", ".sh"]
++            .iter()
++            .any(|extension| first.ends_with(extension))
+ }
+ 
+--- crates/block-launcher/src/modpack/archive/session.rs
++++ crates/block-launcher/src/modpack/archive/session.rs
+@@ -164,13 +164,4 @@
+ pub(crate) struct Admitted(Session);
+ 
+-#[cfg(test)]
+-#[test]
+-fn candidate_projection_uses_admitted_game_data() -> anyhow::Result<()> {
+-    crate::modpack::batch::projection_tests::admitted_game_data(|path, cancel| {
+-        let session = Session::fresh(path, Offer::fresh(path, None), cancel)?;
+-        Ok((session.rows, session.entries))
+-    })
+-}
+-
+ impl Admitted {
+     pub(crate) fn new(
+--- crates/block-launcher/src/modpack/mod.rs
++++ crates/block-launcher/src/modpack/mod.rs
+@@ -8,6 +8,4 @@
+ 
+ mod archive;
+-#[cfg(test)]
+-mod batch;
+ mod candidates;
+ pub use candidates::{CandidateKey, CandidateTarget, FreshPackReview, PlainCandidate};
+--- crates/block-launcher/src/modpack/plain.rs
++++ crates/block-launcher/src/modpack/plain.rs
+@@ -179,10 +179,6 @@
+         content_directory(&key)
+     } else {
+-        direct_game_file(&key)
+-    }
+-}
+-
+-pub(super) fn direct_game_file(key: &ComponentKey) -> bool {
+-    CONTENT_FILES.contains(&key.as_str())
++        CONTENT_FILES.contains(&key.as_str())
++    }
+ }
+ 

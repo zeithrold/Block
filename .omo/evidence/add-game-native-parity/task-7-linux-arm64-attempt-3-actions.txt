@@ -1,0 +1,15 @@
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: shot overview
+{"dimensions": [362, 722], "geometry": {"HEIGHT": "762", "SCREEN": "0", "WIDTH": "402", "WINDOW": "29360129", "X": "556", "Y": "52"}, "ok": true}
+wrote task-7-linux-arm64-attempt-3-overview.png 34965
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: click 170 320
+{"ok": true}
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: shot game-choice
+{"dimensions": [362, 722], "geometry": {"HEIGHT": "762", "SCREEN": "0", "WIDTH": "402", "WINDOW": "29360129", "X": "556", "Y": "52"}, "ok": true}
+wrote task-7-linux-arm64-attempt-3-game-choice.png 45655
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: click 172 202
+{"ok": true}
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: shot unsaved-draft
+{"dimensions": [362, 722], "geometry": {"HEIGHT": "762", "SCREEN": "0", "WIDTH": "402", "WINDOW": "29360129", "X": "556", "Y": "52"}, "ok": true}
+wrote task-7-linux-arm64-attempt-3-unsaved-draft.png 60508
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: finish
+{"byte_identical": true, "ok": true, "post_disk": {"account_count": 0, "artifact": "task-7-linux-arm64-attempt-3-post-block.toml", "block_toml_sha256": "447ab5e15760a972f24f008862dca76fa98a17e3274d937c73042f6f0b8c9401", "cache": "/var/tmp/block-r7-a3-2du9cqn7/data/qa-cache", "catalog_state": "absent", "effective_instance_count": 0, "instance_count_on_disk": null, "library": "/var/tmp/block-r7-a3-2du9cqn7/data/games", "library_entries": 0, "recent_versions": [], "recents_field_present": false, "schema_version": null}, "pre_disk": {"account_count": 0, "artifact": "task-7-linux-arm64-attempt-3-pre-block.toml", "block_toml_sha256": "447ab5e15760a972f24f008862dca76fa98a17e3274d937c73042f6f0b8c9401", "cache": "/var/tmp/block-r7-a3-2du9cqn7/data/qa-cache", "catalog_state": "absent", "effective_instance_count": 0, "instance_count_on_disk": null, "library": "/var/tmp/block-r7-a3-2du9cqn7/data/games", "library_entries": 0, "recent_versions": [], "recents_field_present": false, "schema_version": null}}

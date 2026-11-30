@@ -1,0 +1,21 @@
+$ bounded strict SSH "$LINUX_ARM64_SSH" "timeout 30s bash -s" << build-preflight
+set -eu
+cd "$HOME/block-test-src"
+export GIT_MASTER=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+printf 'before: '; GIT_MASTER=1 git -c core.fsmonitor=false rev-parse HEAD
+[ -z "$(GIT_MASTER=1 git -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all)" ] && echo before_clean
+set +e
+env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" CARGO_NET_OFFLINE=true timeout 24s cargo metadata --locked --offline --format-version 1 >/dev/null
+rc=$?
+set -e
+printf 'metadata_exit=%s\n' "$rc"
+printf 'after: '; GIT_MASTER=1 git -c core.fsmonitor=false rev-parse HEAD
+[ -z "$(GIT_MASTER=1 git -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all)" ] && echo after_clean
+exit "$rc"
+
+before: 31ec17b848c7f1605c8a28f2883c2ac18fea90fa
+before_clean
+metadata_exit=0
+after: 31ec17b848c7f1605c8a28f2883c2ac18fea90fa
+after_clean
+ssh_exit=0

@@ -1,0 +1,72 @@
+manifest_sha256 bbbdadac47831075f0fd73f31741b2b97104cd2860f0d0cfa5ef49694dc7260e
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-launcher/src/install/fabric.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-launcher/src/install/fabric.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-launcher/src/install/fabric.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-launcher/src/install/fabric.rs
+VERIFIED crates/block-launcher/src/install/fabric.rs hunks=4 base_sha256=5ac97ffb4b67061829768c3bcbccfb5c4733c766a402965e193eacc4c711f392 result_sha256=6254df2c36298d8beca4ae6104e2a7a03ee267c44227244e38b245b03c1b2330 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-launcher/src/install/forge.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-launcher/src/install/forge.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-launcher/src/install/forge.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-launcher/src/install/forge.rs
+VERIFIED crates/block-launcher/src/install/forge.rs hunks=3 base_sha256=9a8da71b90e72291de53d144fe66e41bd9e7a550f40dfb27a9e8bcd958979a94 result_sha256=6946e1876a5986719e2cb931a349b4986647bb43f2cbdd6d2ac812c4f815d07a reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-launcher/src/install/forge_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-launcher/src/install/forge_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-launcher/src/install/forge_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-launcher/src/install/forge_tests.rs
+VERIFIED crates/block-launcher/src/install/forge_tests.rs hunks=2 base_sha256=d2ddedb71434a4325084714830ba591aa5451f0af5e25e5104772b51101ff643 result_sha256=7e87ce5918113608c876a85e9f4583d864462f0850796f86feba787ce14cf133 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-launcher/src/install/neoforge.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-launcher/src/install/neoforge.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-launcher/src/install/neoforge.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-launcher/src/install/neoforge.rs
+VERIFIED crates/block-launcher/src/install/neoforge.rs hunks=1 base_sha256=4cc9a073be4c21381bb64e8e34be5198c26013764ab63e13b6ff92afaa2d065f result_sha256=4a1790e5fc1c8554f3888596e0210281f9f4d2308737db149fd7e8a4c5af8cc2 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-launcher/src/install/neoforge_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-launcher/src/install/neoforge_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-launcher/src/install/neoforge_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-launcher/src/install/neoforge_tests.rs
+VERIFIED crates/block-launcher/src/install/neoforge_tests.rs hunks=1 base_sha256=cb917b96a52f84a6522008c4f98dbbd31421de53c4c3cff333b6f2ba63c0339d result_sha256=d73f10f26e84c6b1acc0e833360960dd6e674a345da6c568261fde2a62ec9515 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/controls/select_catalog_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/controls/select_catalog_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/controls/select_catalog_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/controls/select_catalog_tests.rs
+VERIFIED crates/block-ui/src/controls/select_catalog_tests.rs hunks=1 base_sha256=97e2b971a00e172643aff6f6b4b33cf877b37dc2882151ab0cabc3c4fe8857ea result_sha256=1a6ecc3838726603d7ed154393d438923e3cfbd6af3d195e166d8f9327cb0c2f reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/games/game_wizard.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/games/game_wizard.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/games/game_wizard.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/games/game_wizard.rs
+VERIFIED crates/block-ui/src/games/game_wizard.rs hunks=9 base_sha256=5a03784fb8571b345e30aaf5150e7db7f4de7d5fc91350a83ac7b4a9c5eae956 result_sha256=069108daf9072b35af25b92c2aa2d0e0e576ae632cee74429dd84207fa770a6b reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/games/game_wizard_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/games/game_wizard_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/games/game_wizard_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/games/game_wizard_tests.rs
+VERIFIED crates/block-ui/src/games/game_wizard_tests.rs hunks=7 base_sha256=6fb995f375ece4e12abbf19da814e58b0c30eb7af4f2566b7a3067d8438d2222 result_sha256=f73124d0b56e5ec3ee49bb9f37a0b95f35079839bb5eb93571d5b708c4cd0e33 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/games/modpack_import.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/games/modpack_import.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/games/modpack_import.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/games/modpack_import.rs
+VERIFIED crates/block-ui/src/games/modpack_import.rs hunks=4 base_sha256=2b02862ec7bdf19e4a4b162814054926f4efe54f76c52603e8a1d8d6d5d327fe result_sha256=261038443cd6b2d3438674be3a86712ffa987fc70feb969588e5ee34d44213a4 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/runtime/engine.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/runtime/engine.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/runtime/engine.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/runtime/engine.rs
+VERIFIED crates/block-ui/src/runtime/engine.rs hunks=4 base_sha256=eb88683d1c9e581bd18e8a51ba448ded64d5fe822c89389e4a8111e9d0a3a9a6 result_sha256=5000ee51e5668a3673e650c4f0449cae202e1fd02ba36e81e41e60ca6c436a00 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/runtime/scenarios.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/runtime/scenarios.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/runtime/scenarios.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/runtime/scenarios.rs
+VERIFIED crates/block-ui/src/runtime/scenarios.rs hunks=3 base_sha256=62d19351173615d6577b48a05ae36d43d445a75f9e66cce7f3fad4e830d703f7 result_sha256=87900c215e35acd22bed270fcd2bfdeab70ad12302263f0a582c7c87f83c8be3 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/settings/appearance.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/settings/appearance.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/settings/appearance.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/settings/appearance.rs
+VERIFIED crates/block-ui/src/settings/appearance.rs hunks=2 base_sha256=7eaa223e4cbe135ed0dbc201935a8df291eabe4081168d02ac073fcf44ad7e37 result_sha256=d048bf27bd178fe33997213554cb017512ad5b8dc871d1d07dc3dd4f4a820bc8 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/setup/first_run.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/setup/first_run.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/setup/first_run.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/setup/first_run.rs
+VERIFIED crates/block-ui/src/setup/first_run.rs hunks=7 base_sha256=1b6584e7814253a1d2aab88cf68cc424f50a4bd72b8bd673db21199c5095fb14 result_sha256=31a07d68996bc2df812932022cb8c06038e3a263421bb2b192e156564f002f80 reverse_exact=yes
++ GIT_MASTER=1 git -c core.fsmonitor=false ls-tree 31ec17b848c7f1605c8a28f2883c2ac18fea90fa -- crates/block-ui/src/setup/first_run_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 31ec17b848c7f1605c8a28f2883c2ac18fea90fa:crates/block-ui/src/setup/first_run_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false cat-file blob 4b3b845fc7da39ed162ef666538d3b10784df395:crates/block-ui/src/setup/first_run_tests.rs
++ GIT_MASTER=1 git -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv --full-index -U3 4b3b845fc7da39ed162ef666538d3b10784df395 -- crates/block-ui/src/setup/first_run_tests.rs
+VERIFIED crates/block-ui/src/setup/first_run_tests.rs hunks=5 base_sha256=1299c1c10d0a6de6dd1bddf45aed448748994b2ce9c3ebfc933db3dc94bc84b5 result_sha256=540d3ff3e26513e7519133a4ce4a52f0703fb06f9f10a72f08dd7ae4f560ca87 reverse_exact=yes
+PASS 53 forward/reverse hunks, 14 full results and byte restorations, scope 4c51087c2a8cd5e6483f3604333eabd748e02c46340f5ee75e91fff105cc96e1

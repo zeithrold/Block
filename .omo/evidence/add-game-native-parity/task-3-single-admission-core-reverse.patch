@@ -1,0 +1,277 @@
+--- crates/block-launcher/src/modpack/archive.rs
++++ crates/block-launcher/src/modpack/archive.rs
+@@ -17,7 +17,7 @@
+ mod overlay_review;
+ mod session;
+ pub(crate) use session::Admitted;
+-pub use session::{inspect_batch, inspect_fresh_cancellable};
++pub use session::inspect_batch;
+ pub use session::{inspect_routes, inspect_routes_cancellable};
+ mod paths;
+ use crate::game_import::{ComponentKey, Exclusion};
+--- crates/block-launcher/src/modpack/archive/session.rs
++++ crates/block-launcher/src/modpack/archive/session.rs
+@@ -6,8 +6,6 @@
+     CandidateTarget, FreshPackReview, ImportReviewStatus, PlainCandidate, batch, candidates,
+ };
+ 
+-mod review;
+-pub use review::{inspect_batch, inspect_fresh_cancellable};
+ #[cfg(test)]
+ mod staging;
+ 
+@@ -168,6 +166,20 @@
+ 
+ pub(crate) struct Admitted(Session);
+ 
++/// Inspect one offer without creating an operation or opening a library.
++///
++/// # Errors
++/// Cancellation, an invalid archive, or incomplete source evidence discards the review.
++/// Attributable source and output limits remain local to individual version rows.
++pub fn inspect_batch(
++    path: &Path,
++    cancel: &CancellationToken,
++) -> anyhow::Result<batch::BatchReview> {
++    check_cancel(cancel)?;
++    let source = path.canonicalize()?;
++    Session::fresh(&source, Offer::fresh(path, None), cancel)?.batch_review(source, cancel)
++}
++
+ impl Session {
+     fn version_plans(
+         &mut self,
+@@ -182,6 +194,25 @@
+             root: &first.key.root,
+         };
+         batch::plan(snapshot, &self.rows, cancel).map(Some)
++    }
++
++    pub(super) fn batch_review(
++        mut self,
++        source: std::path::PathBuf,
++        cancel: &CancellationToken,
++    ) -> anyhow::Result<batch::BatchReview> {
++        use batch::BatchReview;
++        let review = if let Some(plans) = self.version_plans(cancel)? {
++            BatchReview::Versions(plans)
++        } else {
++            BatchReview::Ordinary(Box::new(overlay_review::review(
++                source,
++                &self.inspection,
++                &self.entries,
++            )))
++        };
++        check_cancel(cancel)?;
++        Ok(review)
+     }
+ }
+ 
+--- crates/block-launcher/src/modpack/mod.rs
++++ crates/block-launcher/src/modpack/mod.rs
+@@ -23,7 +23,7 @@
+ use archive::validate_pack_path;
+ pub use archive::{
+     extract_overrides, inspect, inspect_for_creation, inspect_for_creation_cancellable,
+-    inspect_fresh_cancellable, inspect_routes, inspect_routes_cancellable, inspect_with_review,
++    inspect_routes, inspect_routes_cancellable, inspect_with_review,
+ };
+ pub use review::{
+     ImportReview, ImportReviewSource, ImportReviewStatus, OverlayFile, PublicationIdentity,
+@@ -66,13 +66,6 @@
+     content: PackContent,
+     content_entries: Vec<ContentEntry>,
+     archive_prefix: String,
+-}
+-
+-/// Transient result of reviewing one fresh offer, without creating an instance.
+-#[derive(Debug)]
+-pub enum FreshInspection {
+-    Ordinary(Box<PackInspection>),
+-    Versions(batch::Plans),
+ }
+ 
+ #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+--- crates/block-launcher/src/modpack/archive/tests/versions.rs
++++ crates/block-launcher/src/modpack/archive/tests/versions.rs
+@@ -16,7 +16,6 @@
+     br#"{"id":"lost","inheritsFrom":"absent"}"#,
+ );
+ 
+-mod fresh;
+ mod targets;
+ 
+ #[test]
+--- crates/block-launcher/src/modpack/archive/tests/versions/fresh.rs
++++ /dev/null
+@@ -1,92 +0,0 @@
+-use super::{BASE, MISSING, index, pack};
+-use crate::{
+-    game_import::ChainReason,
+-    modpack::{
+-        CandidateKey, CandidateTarget, FreshInspection, batch, inspect_for_creation_cancellable,
+-        inspect_fresh_cancellable,
+-    },
+-};
+-use anyhow::Context as _;
+-use sha2::{Digest as _, Sha256};
+-use std::fs;
+-use tokio_util::sync::CancellationToken;
+-
+-#[test]
+-fn ordinary_returns_the_complete_creation_inspection() -> anyhow::Result<()> {
+-    let dir = tempfile::tempdir()?;
+-    let cancel = CancellationToken::new();
+-    let mut manifest: serde_json::Value = serde_json::from_slice(&index("1.21.1"))?;
+-    manifest["files"][0]["env"] = serde_json::json!({"client":"optional","server":"unsupported"});
+-    let manifest = serde_json::to_vec(&manifest)?;
+-    let standard = [
+-        BASE,
+-        ("modrinth.index.json", &manifest),
+-        ("overrides/options.txt", b"ordinary".as_slice()),
+-    ];
+-    let plain = [("options.txt", b"manual".as_slice())];
+-    for (name, files) in [("Standard.mrpack", &standard[..]), ("Garden.zip", &plain)] {
+-        let path = dir.path().join(name);
+-        pack(&path, files)?;
+-        let expected = inspect_for_creation_cancellable(&path, &cancel)?;
+-        let FreshInspection::Ordinary(inspection) = inspect_fresh_cancellable(&path, &cancel)?
+-        else {
+-            anyhow::bail!("ordinary offer returned version plans");
+-        };
+-        assert_eq!(*inspection, expected);
+-    }
+-    Ok(())
+-}
+-
+-#[test]
+-fn plans_keep_exact_keys_and_the_blocked_sibling() -> anyhow::Result<()> {
+-    let dir = tempfile::tempdir()?;
+-    let cancel = CancellationToken::new();
+-    for missing in [false, true] {
+-        let path = dir
+-            .path()
+-            .join(if missing { "Pair.zip" } else { "Single.zip" });
+-        let mut files = vec![BASE, ("Game/options.txt", b"game".as_slice())];
+-        if missing {
+-            files.push(MISSING);
+-        }
+-        pack(&path, &files)?;
+-        let bytes = fs::read(&path)?;
+-        let key = |document: &str| CandidateKey {
+-            archive_sha256: Sha256::digest(&bytes).into(),
+-            root: "Game".into(),
+-            document: document.into(),
+-        };
+-        let FreshInspection::Versions(plans) = inspect_fresh_cancellable(&path, &cancel)? else {
+-            anyhow::bail!("concrete version returned an ordinary inspection");
+-        };
+-        let rows = plans.rows();
+-        assert_eq!(rows.len(), if missing { 2 } else { 1 });
+-        let ready = rows[&key("versions/1.20.1/1.20.1.json")].as_ref().unwrap();
+-        assert_eq!(ready.source, batch::GameSource::SharedRoot);
+-        assert!(
+-            matches!(&ready.target, CandidateTarget::Ready { minecraft, loader: None } if minecraft == "1.20.1")
+-        );
+-        assert_eq!(ready.output.unwrap().totals().bytes.0, 4);
+-        if missing {
+-            assert!(matches!(&rows[&key("versions/lost/lost.json")],
+-                Err(batch::Block::CandidateBlocked(e)) if e.version == "absent" && e.reason == ChainReason::Missing));
+-        }
+-        assert_eq!(fs::read(path)?, bytes);
+-    }
+-    assert_eq!(fs::read_dir(dir.path())?.count(), 2);
+-    Ok(())
+-}
+-
+-#[test]
+-fn cancelled_fresh_offer_returns_no_result() -> anyhow::Result<()> {
+-    let dir = tempfile::tempdir()?;
+-    let path = dir.path().join("Garden.zip");
+-    pack(&path, &[BASE])?;
+-    let cancel = CancellationToken::new();
+-    cancel.cancel();
+-    let error = inspect_fresh_cancellable(&path, &cancel)
+-        .err()
+-        .context("cancelled inspection returned a result")?;
+-    assert_eq!(error.to_string(), "pack import cancelled");
+-    Ok(())
+-}
+--- crates/block-launcher/src/modpack/archive/session/review.rs
++++ /dev/null
+@@ -1,75 +0,0 @@
+-use std::path::{Path, PathBuf};
+-
+-use tokio_util::sync::CancellationToken;
+-
+-use super::{Entry, Offer, PackInspection, Session, batch, check_cancel, overlay_review};
+-use crate::modpack::FreshInspection;
+-
+-/// Inspect a fresh offer without opening a library or preparing an import.
+-/// Even a single concrete version yields plans, never an ordinary inspection.
+-///
+-/// # Errors
+-/// Cancellation, an invalid archive, or incomplete source evidence discards the result.
+-/// Attributable failures remain in the version plans.
+-pub fn inspect_fresh_cancellable(
+-    path: &Path,
+-    cancel: &CancellationToken,
+-) -> anyhow::Result<FreshInspection> {
+-    Session::fresh(path, Offer::fresh(path, None), cancel)?.finish_review(
+-        cancel,
+-        |inspection, _| FreshInspection::Ordinary(Box::new(inspection)),
+-        FreshInspection::Versions,
+-    )
+-}
+-
+-/// Inspect one offer without creating an operation or opening a library.
+-///
+-/// # Errors
+-/// Cancellation, an invalid archive, or incomplete source evidence discards the review.
+-/// Attributable source and output limits remain local to individual version rows.
+-pub fn inspect_batch(
+-    path: &Path,
+-    cancel: &CancellationToken,
+-) -> anyhow::Result<batch::BatchReview> {
+-    check_cancel(cancel)?;
+-    let source = path.canonicalize()?;
+-    Session::fresh(&source, Offer::fresh(path, None), cancel)?.batch_review(source, cancel)
+-}
+-
+-impl Session {
+-    pub(in crate::modpack::archive) fn batch_review(
+-        self,
+-        source: PathBuf,
+-        cancel: &CancellationToken,
+-    ) -> anyhow::Result<batch::BatchReview> {
+-        use batch::BatchReview;
+-        self.finish_review(
+-            cancel,
+-            |inspection, entries| {
+-                BatchReview::Ordinary(Box::new(overlay_review::review(
+-                    source,
+-                    &inspection,
+-                    entries,
+-                )))
+-            },
+-            BatchReview::Versions,
+-        )
+-    }
+-
+-    fn finish_review<R>(
+-        mut self,
+-        cancel: &CancellationToken,
+-        ordinary: impl FnOnce(PackInspection, &[Entry]) -> R,
+-        versions: impl FnOnce(batch::Plans) -> R,
+-    ) -> anyhow::Result<R> {
+-        let result = match self.version_plans(cancel)? {
+-            Some(plans) => versions(plans),
+-            None => {
+-                self.inspection.require_ordinary()?;
+-                ordinary(self.inspection, &self.entries)
+-            }
+-        };
+-        check_cancel(cancel)?;
+-        Ok(result)
+-    }
+-}

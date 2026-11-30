@@ -1,0 +1,40 @@
+$ bounded strict SSH "$LINUX_ARM64_SSH" "timeout 14s bash -s" << independent-final-readback
+export ROWS='[["crates/block-launcher/src/install/fabric.rs", "5ac97ffb4b67061829768c3bcbccfb5c4733c766a402965e193eacc4c711f392", "0o664"], ["crates/block-launcher/src/install/forge.rs", "9a8da71b90e72291de53d144fe66e41bd9e7a550f40dfb27a9e8bcd958979a94", "0o664"], ["crates/block-launcher/src/install/forge_tests.rs", "d2ddedb71434a4325084714830ba591aa5451f0af5e25e5104772b51101ff643", "0o664"], ["crates/block-launcher/src/install/neoforge.rs", "4cc9a073be4c21381bb64e8e34be5198c26013764ab63e13b6ff92afaa2d065f", "0o664"], ["crates/block-launcher/src/install/neoforge_tests.rs", "cb917b96a52f84a6522008c4f98dbbd31421de53c4c3cff333b6f2ba63c0339d", "0o664"], ["crates/block-ui/src/controls/select_catalog_tests.rs", "97e2b971a00e172643aff6f6b4b33cf877b37dc2882151ab0cabc3c4fe8857ea", "0o664"], ["crates/block-ui/src/games/game_wizard.rs", "5a03784fb8571b345e30aaf5150e7db7f4de7d5fc91350a83ac7b4a9c5eae956", "0o664"], ["crates/block-ui/src/games/game_wizard_tests.rs", "6fb995f375ece4e12abbf19da814e58b0c30eb7af4f2566b7a3067d8438d2222", "0o664"], ["crates/block-ui/src/games/modpack_import.rs", "2b02862ec7bdf19e4a4b162814054926f4efe54f76c52603e8a1d8d6d5d327fe", "0o664"], ["crates/block-ui/src/runtime/engine.rs", "eb88683d1c9e581bd18e8a51ba448ded64d5fe822c89389e4a8111e9d0a3a9a6", "0o664"], ["crates/block-ui/src/runtime/scenarios.rs", "62d19351173615d6577b48a05ae36d43d445a75f9e66cce7f3fad4e830d703f7", "0o664"], ["crates/block-ui/src/settings/appearance.rs", "7eaa223e4cbe135ed0dbc201935a8df291eabe4081168d02ac073fcf44ad7e37", "0o664"], ["crates/block-ui/src/setup/first_run.rs", "1b6584e7814253a1d2aab88cf68cc424f50a4bd72b8bd673db21199c5095fb14", "0o664"], ["crates/block-ui/src/setup/first_run_tests.rs", "1299c1c10d0a6de6dd1bddf45aed448748994b2ce9c3ebfc933db3dc94bc84b5", "0o664"]]' OWNED=/var/tmp/block-r7-a3-2du9cqn7 APP_PID=45331
+set -eu
+export GIT_MASTER=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+cd "$HOME/block-test-src"
+head=$(GIT_MASTER=1 git -c core.fsmonitor=false rev-parse --verify HEAD)
+[ "$head" = 31ec17b848c7f1605c8a28f2883c2ac18fea90fa ]; echo "final_head=$head"
+[ -z "$(GIT_MASTER=1 git -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all)" ]; echo final_checkout_clean
+[ ! -e .git/index.lock ]; echo final_index_unlocked
+python3 - <<'REMOTE'
+import os,pathlib,stat,hashlib,json
+rows=json.loads(os.environ['ROWS']); assert len(rows)==14
+for p,want,mode in rows:
+ f=pathlib.Path(p); s=f.lstat(); assert oct(stat.S_IMODE(s.st_mode))==mode and s.st_nlink==1 and not f.is_symlink()
+ assert hashlib.sha256(f.read_bytes()).hexdigest()==want; print('final_preimage_and_mode',p,want,mode)
+p=pathlib.Path(os.environ['OWNED']); assert not p.exists() and not p.is_symlink(); print('absent_owned_path',p)
+p=pathlib.Path('/proc')/os.environ['APP_PID']; assert not p.exists(); print('absent_owned_pid',p.name)
+REMOTE
+
+final_head=31ec17b848c7f1605c8a28f2883c2ac18fea90fa
+final_checkout_clean
+final_index_unlocked
+final_preimage_and_mode crates/block-launcher/src/install/fabric.rs 5ac97ffb4b67061829768c3bcbccfb5c4733c766a402965e193eacc4c711f392 0o664
+final_preimage_and_mode crates/block-launcher/src/install/forge.rs 9a8da71b90e72291de53d144fe66e41bd9e7a550f40dfb27a9e8bcd958979a94 0o664
+final_preimage_and_mode crates/block-launcher/src/install/forge_tests.rs d2ddedb71434a4325084714830ba591aa5451f0af5e25e5104772b51101ff643 0o664
+final_preimage_and_mode crates/block-launcher/src/install/neoforge.rs 4cc9a073be4c21381bb64e8e34be5198c26013764ab63e13b6ff92afaa2d065f 0o664
+final_preimage_and_mode crates/block-launcher/src/install/neoforge_tests.rs cb917b96a52f84a6522008c4f98dbbd31421de53c4c3cff333b6f2ba63c0339d 0o664
+final_preimage_and_mode crates/block-ui/src/controls/select_catalog_tests.rs 97e2b971a00e172643aff6f6b4b33cf877b37dc2882151ab0cabc3c4fe8857ea 0o664
+final_preimage_and_mode crates/block-ui/src/games/game_wizard.rs 5a03784fb8571b345e30aaf5150e7db7f4de7d5fc91350a83ac7b4a9c5eae956 0o664
+final_preimage_and_mode crates/block-ui/src/games/game_wizard_tests.rs 6fb995f375ece4e12abbf19da814e58b0c30eb7af4f2566b7a3067d8438d2222 0o664
+final_preimage_and_mode crates/block-ui/src/games/modpack_import.rs 2b02862ec7bdf19e4a4b162814054926f4efe54f76c52603e8a1d8d6d5d327fe 0o664
+final_preimage_and_mode crates/block-ui/src/runtime/engine.rs eb88683d1c9e581bd18e8a51ba448ded64d5fe822c89389e4a8111e9d0a3a9a6 0o664
+final_preimage_and_mode crates/block-ui/src/runtime/scenarios.rs 62d19351173615d6577b48a05ae36d43d445a75f9e66cce7f3fad4e830d703f7 0o664
+final_preimage_and_mode crates/block-ui/src/settings/appearance.rs 7eaa223e4cbe135ed0dbc201935a8df291eabe4081168d02ac073fcf44ad7e37 0o664
+final_preimage_and_mode crates/block-ui/src/setup/first_run.rs 1b6584e7814253a1d2aab88cf68cc424f50a4bd72b8bd673db21199c5095fb14 0o664
+final_preimage_and_mode crates/block-ui/src/setup/first_run_tests.rs 1299c1c10d0a6de6dd1bddf45aed448748994b2ce9c3ebfc933db3dc94bc84b5 0o664
+absent_owned_path /var/tmp/block-r7-a3-2du9cqn7
+absent_owned_pid 45331
+ssh_exit=0
+NO_OWNED_CAFFEINATE

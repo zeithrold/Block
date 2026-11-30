@@ -1,0 +1,245 @@
+Row 1 — initial red run and fixture finding. 2026-11-27 UTC.
+Continuation: the fingerprint setup's stale child is not a fingerprint
+requirement. Preserve that failure separately at registration; post-registration
+fingerprint changes and unsafe-chain rejection remain required.
+Darwin arm64; main at 04e1477e3192c7d7ce0cbf850025284140461d0b.
+Existing /Users/zeithrold/Documents/Develop/Native/Block, top level checked.
+
+Previously required adjacent edit (subsequently approved and completed):
+crates/block-launcher/tests/catalog_fingerprint.rs:63-76 constructs a synthetic
+child with only {"id":"child"}, then changes it to inherit "parent", and
+requires register_existing to succeed. Neither the new edge nor the parent
+bytes were reviewed. An unconditional commit-time snapshot cannot both enforce
+the new contract and admit this input. Changing tests/common alone to recognize
+the literal "child" or exempting unreviewed inherited candidates would hide
+the conflict. Seed a supported child and its parent first, then discover and
+register the child. Keep the fingerprint assertions AFTER registration intact.
+The adjacent test was read and run, not changed.
+
+Candidate literal inventory (not edits): game_import/discovery.rs,
+block-launcher/tests/common/mod.rs, and block-ui/src/{games/import_games.rs,
+overlays/drawer_tests.rs,runtime/engine.rs,runtime/scenarios.rs,
+setup/first_run_tests.rs}. A new field in the public GameCandidate struct
+would require updating all five UI literals; serde defaults don't supply
+Rust struct literal fields. No hidden process-wide snapshot store introduced.
+
+Files changed in the initial red-only attempt:
+  crates/block-launcher/tests/catalog_registration.rs (includes new tests)
+  crates/block-launcher/tests/common/inheritance_registration.rs (new)
+  .omo/evidence/add-game-native-parity/task-1-add-game-native-parity.txt
+No production files had changed at that point. The final results follow.
+
+Commands and data:
+Existing wave1-baseline.txt: catalog_registration passed the original 5 tests.
+All following cargo commands used caffeinate -i, CARGO_NET_OFFLINE=true and
+TMPDIR=/tmp/block-row1.fzgnOsA6. Fixtures used independently created TempDirs.
+cargo test --locked -p block-launcher --test catalog_registration -- --nocapture
+  First attempt exited 101, missing block.toml: Catalog::open does not persist
+  an empty snapshot. This was a fixture failure, not a product reproduction.
+  Seeded and deleted one disposable Managed entry before discovery-result
+  submission to materialize an empty catalog; never registered the parent.
+  Second attempt exited 101: removed parent still produced a Registered child.
+  Final test separates the three cases so both failure modes run: 6 pass,
+  2 fail; exit 101. Cargo recompiled the integration test and ran
+  target/debug/deps/catalog_registration-e6665cdfd78e164f, SHA-256
+  590a7b0b171abd8d24390c21da81545dc52f7a7b2d6dfafc07a378e3a29d9039.
+cargo test --locked -p block-launcher --test catalog_registration
+  6 pass, same 2 fail, exit 101. Not a timeout.
+cargo test --locked -p block-launcher --test catalog_fingerprint: 2 pass.
+cargo test --locked -p block-launcher --lib game_import: 17 pass.
+cargo test --locked -p block-launcher --lib resolution::existing: 0 matched;
+  not counted. Corrected to --lib resolver::existing: 20 pass.
+Scoped rustfmt --check and git diff --check passed. LSP diagnostics unavailable
+(30s daemon timeouts, then missing rust-analyzer for stable-aarch64-apple-darwin).
+An awk LOC probe failed quoting; counted with the equivalent line filter instead:
+218 and 103 nonblank, noncomment, nonattribute lines respectively. Keep new
+scenarios in the separate test module rather than growing the existing file.
+
+Disk observations from the final --nocapture run, SHA-256:
+  All three before block.toml = 71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff, 0 entries.
+  Unchanged parent: after = 75e4bcf54d95926d48a935463ce6b7537386f57e3858db2452f93bc06e47d71a, reopened 1 Registered ("Inherited"), expected.
+  Removed parent:   after = 6300e1b1da809dedf0c7a91b737830d14b7bb3313f3a113633b7c4b254758128, reopened 1 Registered ("Inherited"), BUG.
+  Replaced parent:  after = d220abaa466ad7b973b4a28b15ec4299cd395a6f2a313a3576f7ca4935d08021, reopened 1 Registered ("Inherited"), BUG.
+  versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json:
+    SHA-256 5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b before and after every registration.
+  versions/1.20.1/1.20.1.json:
+    unchanged = f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927 before/after;
+    removed = absent before/after; replacement = 66a5772ce3be59d5b13f498ceb878f7cc7ee8d0dba5184f360c09054c419e3ce before/after.
+  Replacement changed a single comment byte, not ID, length or loader. Source
+  observations are independent of Catalog logs and include all source files.
+
+Nine ultraqa trigger keys (reproduction only):
+  malformed input — testable; old invalid-ID/policy tests and resolver checks passed;
+    no new registration verification of aliases, cycles, malformed documents or limits.
+  prompt injection — N/A: no instruction interpreter or model consumes fixture text.
+  cancel/resume — N/A: synchronous standalone catalog transaction, no resume interface.
+  stale state — reproduced on disk for BOTH removed and same-length changed parent.
+  dirty worktree — original tracked-diff SHA-256 df3db151a20f1012ee53904ae60255c121a81579e5afff809a678b8e605f4774
+    matched again for all originally dirty tracked paths; no writes to concurrent row 7.
+  hung or long commands — bounded monitors (300s); one Cargo build lock wait; no Cargo timeout.
+  flaky tests — reproduced the same two results with and without --nocapture; fresh UUIDs/temp roots.
+  misleading success output — actual stored entries and complete before/after file bytes checked;
+    the control passed and both stale-parent assertions failed. Zero-match filter discarded.
+  repeated interruptions — not probed: no staged or resumable import operation in this reproduction.
+
+Cleanup: task-owned /tmp/block-row1.fzgnOsA6 removed and verified absent.
+Per-command caffeinate processes ended; final ps found none. No driver, test
+server, game launch, real player data, extra worktree, branch, clone, Git
+stage/commit/push/reset or whole-workspace formatting. Index diff remained empty.
+
+
+Final DoneClaim: IMPLEMENTED AND VERIFIED, Darwin arm64, existing checkout only.
+The obsolete setup was replaced, not its post-registration assertions. The dedicated
+adding_an_inheritance_edge_after_discovery_requires_rescan test was red on the
+original production code. Red command: cargo test --locked -p block-launcher
+--test catalog_registration -- --nocapture (6 passed, 3 failed, exit 101).
+Unchanged, replaced, removed, and added-edge scenarios use production discovery,
+Catalog::register_existing and a separately reopened physical catalog.
+
+Discovery now binds the canonical root, ordered concrete IDs and SHA-256 of the
+bytes actually parsed. A fresh, bounded read inside the catalog transaction must
+match before inserting. The resolver and launch fingerprint share that walk but
+continue to use the existing SHA-1 fingerprint recipe. No catalog schema change.
+Typed bare-ID selection retained only for compatible directly constructed standalone
+candidates, with actual MC/loader identity checked. Never accepted for inheritance.
+
+Final commands (all in the task-owned TMPDIR with Cargo offline):
+cargo check --locked -p block-launcher --lib: 0.
+cargo test --locked -p block-launcher --test catalog_registration: 11 passed.
+cargo test --locked -p block-launcher --test catalog_fingerprint: 2 passed.
+cargo test --locked -p block-launcher --lib game_import: 17 passed.
+cargo test --locked -p block-launcher --lib resolver::existing: 20 passed.
+cargo test --locked -p block-launcher --test catalog_registration -- --nocapture: 11 passed.
+All final commands exit 0. No Cargo timeout. Scoped rustfmt and diff --check passed.
+Rebuilt integration executable target/debug/deps/catalog_registration-e6665cdfd78e164f
+SHA-256 6dde145f30c98b7858670b10c7862ec07bf238a958e2d64bc70acc6f0fc7a6cb.
+Transient failures: discovery alias regression (16/17), corrected canonicalization
+of the offered root; intermediate private verify and unavailable is_err_or fixed
+and proved with the locked compiler check before final tests. Partial editor
+patch and LSP failures were not counted as successful checks. No full workspace,
+cross-platform, native UI or game-launch claims.
+
+Production fixture data from --nocapture (catalog SHA-256 before/after, reopened
+entries, per-file source SHA-256 or absent catalog). User config contained extends
+and did not prevent valid registration. Actual positive controls at 16 docs,
+8 MiB per doc and 32 MiB total succeeded before each corresponding rejection.
+rejected=InvalidDocument version="1.20.1" before=absent after=absent instances=0
+rejected=InvalidDocument version="1.20.1" before=absent after=absent instances=0
+rejected=MismatchedId version="1.20.1" before=absent after=absent instances=0
+rejected=MismatchedId version="1.20.1" before=absent after=absent instances=0
+rejected=InvalidParent version="1.20.1" before=absent after=absent instances=0
+rejected=InvalidId version="../outside" before=absent after=absent instances=0
+rejected=Cycle version="1.20.1" before=absent after=absent instances=0
+case=AddedAfterReview catalog=71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff -> 71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff; stored=[]; source_before=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]; source_after=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]
+rejected=Cycle version="1.21.1" before=absent after=absent instances=0
+case=Removed catalog=71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff -> 71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff; stored=[]; source_before=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]; source_after=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]
+case=Replaced catalog=71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff -> 71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff; stored=[]; source_before=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "66a5772ce3be59d5b13f498ceb878f7cc7ee8d0dba5184f360c09054c419e3ce"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]; source_after=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "66a5772ce3be59d5b13f498ceb878f7cc7ee8d0dba5184f360c09054c419e3ce"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]
+case=Unchanged catalog=71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff -> 1b3458c3c3c5349d09acae357db2f1e49ebb97592e24d9d29741733d37364a8b; stored=[(Registered, "Inherited")]; source_before=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]; source_after=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]
+rejected=UnsupportedFormat version="1.20.1" before=absent after=absent instances=0
+rejected=UnsupportedFormat version="1.20.1" before=absent after=absent instances=0
+rejected=InvalidDocument version="1.20.1" before=absent after=absent instances=0
+rejected=Alias version="1.20.1" before=absent after=absent instances=0
+rejected=Depth version="1.20.16" before=absent after=absent instances=0
+rejected=DocumentSize version="1.21.1" before=absent after=absent instances=0
+rejected=ChainSize version="1.20.4" before=absent after=absent instances=0
+
+Final nine triggers:
+malformed input: typed failures and offending IDs above; no catalog written.
+prompt injection: N/A, neither metadata prose nor mod config is executed/interpreted as instructions.
+cancel/resume: N/A, synchronous catalog transaction, no resumable operation.
+stale state: all three red cases now reject; same-length content change included.
+dirty worktree: all edits path-scoped, no reset/format of workspace; concurrent row 7
+and other dirty files left in place; overlapping work elsewhere makes a whole-tree
+checksum inappropriate. Unchanged HEAD, empty staged diff.
+hung or long commands: monitored 300s gates, no Cargo timeouts despite shared locks.
+flaky tests: fresh independent roots, 11/11 in two final runs.
+misleading success output: checked catalog bytes, independently reopened entries
+and every source file hash; zero-match resolver run discarded.
+repeated interruptions: provider reconnection recovered same checkout, red logs
+and temp receipt; no duplicate edits from a restart. Product kill/restart not
+applicable to this synchronous registration change; not tested.
+
+Final exact source/test files and pure LOC (plus this evidence file):
+crates/block-launcher/src/game_import.rs: 197
+crates/block-launcher/src/game_import/chain.rs: 193
+crates/block-launcher/src/game_import/discovery.rs: 199
+crates/block-launcher/src/game_import/metadata.rs: 205
+crates/block-launcher/src/catalog/registration.rs: 113
+crates/block-launcher/src/catalog/fingerprint.rs: 175
+crates/block-launcher/src/resolution/existing/manifests.rs: 124
+crates/block-launcher/tests/catalog_fingerprint.rs: 108
+crates/block-launcher/tests/catalog_registration.rs: 219
+crates/block-launcher/tests/common/inheritance_registration.rs: 132
+crates/block-launcher/tests/common/chain_boundaries.rs: 184
+All below 250; keep further scenarios in the owner-local test modules rather
+than expanding catalog_registration.rs. No other source paths edited by row 1.
+Final teardown: removed /tmp/block-row1b.kC14aKIn and checked it was neither
+a file nor a symlink; /tmp/block-row1.fzgnOsA6 remained absent. No caffeinate
+processes were present. Index empty; no real player data or Git history writes.
+
+Attempt 2 — gate repair. Supersedes earlier bare-ID compatibility claim.
+Launcher gate regressions pass; still BLOCKED on two out-of-scope UI test fixtures.
+Reviewed task-1-gate.md in full. No UI file changed, no weakening of fingerprint,
+path-choice, persistence or cancellation assertions. Production discovery and
+cloning preserve version identity. A bare ID still denotes a selection, not a
+receipt. Serialization retains its shape; deserializing does not mint a receipt.
+Inherited numeric IDs no longer imply an explicit Vanilla override. Classification
+retains the declaring document ID, and a compatible inherited build may fill a
+missing build for the effective loader. This also leaves real standalone versions
+and recognized Fabric/Forge/Quilt/NeoForge installations classifiable.
+
+Changed in this attempt:
+crates/block-launcher/src/game_import.rs
+crates/block-launcher/src/game_import/chain.rs
+crates/block-launcher/src/game_import/metadata.rs
+crates/block-launcher/src/game_import/classification.rs
+crates/block-launcher/tests/catalog_registration.rs
+crates/block-launcher/tests/common/mod.rs
+crates/block-launcher/tests/common/review_identity.rs
+.omo/evidence/add-game-native-parity/task-1-add-game-native-parity.txt
+
+Pre-fix: cargo test --locked -p block-launcher --test catalog_registration review_identity -- --nocapture: exit 101, all 3 failed. Real fresh catalog observations:
+child=my-install importable=false catalog=absent->false reopened=0->0 error=Some(Unsupported or unknown launcher format: "my-install")
+standalone=reviewed catalog=absent->false reopened=0->0 error=Some(Rescan required for 1.20.1: Version metadata changed: "1.20.1"
+child=1.21.1 importable=true catalog=absent->true reopened=0->1 error=None
+standalone=bare catalog=absent->true reopened=0->1 error=None
+Post-fix: same command, exit 0 (3/3). Final expanded fixture exercises a recognized
+parent and refusal of a deserialized receipt on unchanged disk data as well.
+Final separate on-disk observations from production operations (--nocapture):
+child=1.21.1 importable=false catalog=absent->false reopened=0->0 error=Some(Unsupported or unknown launcher format: "1.20.1")
+child=my-install importable=false catalog=absent->false reopened=0->0 error=Some(Unsupported or unknown launcher format: "1.20.1")
+standalone=reviewed catalog=absent->false reopened=0->0 error=Some(Rescan required for 1.20.1: Version metadata changed: "1.20.1"
+standalone=bare catalog=absent->false reopened=0->0 error=Some(Rescan required for 1.20.1: No discovery snapshot for this selection: "1.20.1"
+pinned parent: reopened=0->1 target=fabric-0.15.11
+case=Replaced catalog=71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff -> 71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff; stored=[]; source_before=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "66a5772ce3be59d5b13f498ceb878f7cc7ee8d0dba5184f360c09054c419e3ce"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]; source_after=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "66a5772ce3be59d5b13f498ceb878f7cc7ee8d0dba5184f360c09054c419e3ce"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]
+case=AddedAfterReview catalog=71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff -> 71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff; stored=[]; source_before=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]; source_after=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]
+case=Removed catalog=71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff -> 71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff; stored=[]; source_before=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]; source_after=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]
+case=Unchanged catalog=71b8c385ea2335f7f86f4ee65379a331b697b17059ab4271fb476479ac1dc2ff -> a90f882e147bc0fa29013b6ce1d5aeb60f2563247609b5546d82e0087a909d23; stored=[(Registered, "Inherited")]; source_before=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]; source_after=[("config/example.json", "1c34218e4c6acf38b22b90bfce9493d1e6619653ff01cf55ad8d448e5c3f0e51"), ("versions/1.20.1/1.20.1.json", "f063af2633120f69d2f62d6f95402e21a8e2448a01a5791b7aed3cd9b663e927"), ("versions/fabric-loader-0.15.11-1.20.1/fabric-loader-0.15.11-1.20.1.json", "5c0ade34f8c7227c47ac01dff385c0b93d869de697ca9acf1971142241f3df3b")]
+
+Exact scoped checks (Cargo offline, existing Darwin ARM64 checkout):
+cargo check --locked -p block-launcher --lib: build passed; exit 0
+cargo test --locked -p block-launcher --test catalog_registration: test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.21s; exit 0
+cargo test --locked -p block-launcher --test catalog_registration -- --nocapture: test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.20s; exit 0
+cargo test --locked -p block-launcher --test catalog_fingerprint: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s; exit 0
+cargo test --locked -p block-launcher --lib game_import: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; finished in 0.02s; exit 0
+cargo test --locked -p block-launcher --lib resolver::existing: test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 258 filtered out; finished in 1.07s; exit 0
+cargo test --locked -p block-launcher --lib modpack: test result: ok. 78 passed; 0 failed; 0 ignored; 0 measured; 200 filtered out; finished in 8.81s; exit 0
+cargo test --locked -p block-launcher --lib storage::tests: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; finished in 1.93s; exit 0
+cargo test --locked -p block-launcher --test catalog_registration inheritance_registration -- --test-threads=1: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.05s; exit 0
+Scoped rustfmt --check and git diff --check passed. LSP daemon timed out or rust-analyzer unavailable; compiler/test gates ran. Final registration executable
+target/debug/deps/catalog_registration-e6665cdfd78e164f SHA-256 97374e60acd710a304145f2c30f65ce8dda967b88dfb4b868e073b5e75a0979b.
+
+External blocker: cargo test --locked -p block-ui --lib -- game_wizard_imports_commit_independently registered_instance_edit_preserves_extras_account invalid_or_cancelled_registration registration_save_failure: exit 101, two pass (cancel/invalid, failed catalog), two fail.
+crates/block-ui/src/runtime/engine.rs::tests::import_candidate builds bare IDs.
+game_wizard_imports_commit_independently_without_changing_recent_versions expected
+two successful submissions, got zero (MissingReview); registered_instance_edit_preserves_extras_account_and_selected_location returned MissingReview before setup could edit the saved entry.
+Owner must discover real fixtures for the successful paths and keep the stale
+negative and all assertions. This is separate from the row-7 first_run_tests
+fixture. No UI change or all-consumer completion claimed.
+
+No Cargo timeout. All commands used task-owned per-command caffeinate and
+TMPDIR=/tmp/block-row1-gate.1fKJ0u83. No real player data, staging or history writes. No source
+copies. This gate report does not supersede the independent review itself.
+Teardown: /tmp/block-row1-gate.1fKJ0u83 removed and verified not present,
+including as a symlink. Per-command inhibitors ended (observed PID 78558 no
+longer present). Empty staged diff; no commit or push.

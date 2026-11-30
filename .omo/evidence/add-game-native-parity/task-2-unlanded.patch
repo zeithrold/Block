@@ -1,0 +1,1851 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 5087e17..15695cb 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -808,6 +808,7 @@ dependencies = [
+  "flate2",
+  "fs2",
+  "futures-util",
++ "icu_normalizer",
+  "interprocess",
+  "md-5",
+  "quick-xml",
+diff --git a/crates/block-launcher/Cargo.toml b/crates/block-launcher/Cargo.toml
+index a755854..9489fac 100644
+--- a/crates/block-launcher/Cargo.toml
++++ b/crates/block-launcher/Cargo.toml
+@@ -11,6 +11,7 @@ block-download.workspace = true
+ tracing.workspace = true
+ futures-util.workspace = true
+ regex.workspace = true
++icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+ reqwest.workspace = true
+ quick-xml = { version = "0.41", features = ["serialize"] }
+ semver = "1"
+diff --git a/crates/block-launcher/src/game_import.rs b/crates/block-launcher/src/game_import.rs
+index 5d64610..90acebe 100644
+--- a/crates/block-launcher/src/game_import.rs
++++ b/crates/block-launcher/src/game_import.rs
+@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
+ pub(crate) mod chain;
+ pub use chain::{ChainError, ChainReason};
+ mod classification;
++mod directory_review;
+ mod discovery;
+ mod filtering;
+ mod metadata;
+@@ -15,6 +16,7 @@ mod profiles;
+ pub(crate) use classification::{
+     detect_loader, is_known_main_class, looks_like_minecraft_version, minecraft_version_from_id,
+ };
++pub use directory_review::inspect_directory;
+ pub use discovery::discover;
+ pub(crate) use filtering::is_excluded_entry;
+ 
+diff --git a/crates/block-launcher/src/library/pack_tests.rs b/crates/block-launcher/src/library/pack_tests.rs
+index 1477c1c..d05aa40 100644
+--- a/crates/block-launcher/src/library/pack_tests.rs
++++ b/crates/block-launcher/src/library/pack_tests.rs
+@@ -499,6 +499,43 @@ fn create_pack_publishes_one_instance_and_resumes_the_same_operation() -> anyhow
+     Ok(())
+ }
+ 
++#[test]
++fn create_pack_keeps_the_plain_source_name_separate_from_the_instance_name() -> anyhow::Result<()> {
++    let temporary = tempfile::tempdir()?;
++    let library = library_at(temporary.path())?;
++    let source = temporary.path().join("clean.zip");
++    write_archive(&source, vec![("config/value", b"original".to_vec())])?;
++    let (mut inspected, review) = modpack::inspect_with_review(&source)?;
++    inspected.select_target(MINECRAFT_VERSION.into(), None)?;
++    let operation = uuid::Uuid::new_v4().to_string();
++    let create = |inspection| {
++        library.create_pack(
++            &operation,
++            &source,
++            inspection,
++            &PackSelection::default(),
++            configuration("My instance"),
++            &CancellationToken::new(),
++        )
++    };
++    let mut changed = inspected.clone();
++    changed.name = "Changed by caller".into();
++    assert!(
++        create(&changed).is_err(),
++        "published an edited source label"
++    );
++    assert!(!library.storage.library.join(&operation).exists());
++    let instance = create(&inspected)?;
++    assert_eq!(instance.name, "My instance");
++    let stored = modpack::descriptor::load(&instance.resource_directory)?;
++    assert_eq!(stored.schema_version, 1);
++    assert_eq!(stored.name, "clean");
++    assert_eq!(review.name, "clean");
++    let (reselected, _) = library.inspect_pack(&source, Some(&operation))?;
++    assert_eq!(reselected.name, "clean");
++    Ok(())
++}
++
+ #[test]
+ fn long_pack_name_can_be_replaced_without_changing_the_original_descriptor() -> anyhow::Result<()> {
+     let temporary = tempfile::tempdir()?;
+diff --git a/crates/block-launcher/src/modpack/archive.rs b/crates/block-launcher/src/modpack/archive.rs
+index 7b38ea4..f7669fd 100644
+--- a/crates/block-launcher/src/modpack/archive.rs
++++ b/crates/block-launcher/src/modpack/archive.rs
+@@ -1,5 +1,4 @@
+ use std::{
+-    collections::BTreeMap,
+     fs::{self, File},
+     io::{Read as _, Seek as _, SeekFrom, Write as _},
+     path::Path,
+@@ -10,10 +9,14 @@ use tokio_util::sync::CancellationToken;
+ use zip::ZipArchive;
+ 
+ use super::{
+-    ContentEntry, PackContent, PackFormat, PackInspection, TargetEvidence, curseforge, mrpack,
+-    plain, prism,
++    PackContent, PackFormat, PackInspection, TargetEvidence, curseforge, mrpack, plain, prism,
++    review::ImportReview,
+ };
+ 
++mod overlay_review;
++mod paths;
++pub(super) use paths::{PortablePaths, component_key};
++
+ const MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
+ const MAX_ARCHIVE_ENTRIES: usize = 100_000;
+ const CENTRAL_ENTRY_SIGNATURE: [u8; 4] = *b"PK\x01\x02";
+@@ -58,13 +61,6 @@ pub(super) struct Entry {
+     pub(super) size: u64,
+ }
+ 
+-#[derive(Clone, Debug)]
+-struct PathKind {
+-    path: String,
+-    directory: bool,
+-    explicit: bool,
+-}
+-
+ /// Portable paths cannot alias a parent, a platform root, or another spelling.
+ pub(super) fn validate_pack_path(path: &str) -> anyhow::Result<()> {
+     ensure!(!path.is_empty(), "empty pack path");
+@@ -98,54 +94,13 @@ pub(super) fn validate_pack_path(path: &str) -> anyhow::Result<()> {
+     Ok(())
+ }
+ 
+-fn record_path(
+-    paths: &mut BTreeMap<String, PathKind>,
+-    path: &str,
+-    directory: bool,
+-    allow_overlay: bool,
+-) -> anyhow::Result<()> {
+-    validate_pack_path(path)?;
+-    let parts: Vec<_> = path.split('/').collect();
+-    let mut prefix = String::new();
+-    for (index, part) in parts.iter().enumerate() {
+-        if !prefix.is_empty() {
+-            prefix.push('/');
+-        }
+-        prefix.push_str(part);
+-        let leaf = index + 1 == parts.len();
+-        let want_directory = !leaf || directory;
+-        let key = prefix.to_lowercase();
+-        if let Some(old) = paths.get_mut(&key) {
+-            ensure!(old.path == prefix, "pack paths conflict by case");
+-            ensure!(
+-                old.directory == want_directory,
+-                "pack has conflicting file and directory paths"
+-            );
+-            if leaf {
+-                ensure!(!old.explicit || allow_overlay, "pack has a duplicate path");
+-                old.explicit = true;
+-            }
+-        } else {
+-            paths.insert(
+-                key,
+-                PathKind {
+-                    path: prefix.clone(),
+-                    directory: want_directory,
+-                    explicit: leaf,
+-                },
+-            );
+-        }
+-    }
+-    Ok(())
+-}
+-
+ fn entries(archive: &mut ZipArchive<File>) -> anyhow::Result<Vec<Entry>> {
+     ensure!(
+         archive.len() <= MAX_ARCHIVE_ENTRIES,
+         "pack has too many entries"
+     );
+     let mut result = Vec::with_capacity(archive.len());
+-    let mut paths = BTreeMap::new();
++    let mut paths = PortablePaths::default();
+     for index in 0..archive.len() {
+         let file = archive.by_index(index)?;
+         let name = std::str::from_utf8(file.name_raw()).context("pack filename is not UTF-8")?;
+@@ -155,7 +110,7 @@ fn entries(archive: &mut ZipArchive<File>) -> anyhow::Result<Vec<Entry>> {
+         } else {
+             name
+         };
+-        record_path(&mut paths, path, directory, false)?;
++        paths.entry(path, directory)?;
+         if let Some(mode) = file.unix_mode() {
+             let kind = mode & 0o170_000;
+             ensure!(
+@@ -212,16 +167,13 @@ fn prism_game_root(entries: &[Entry], prefix: &str) -> anyhow::Result<String> {
+         let relative = entry.path.strip_prefix(prefix).unwrap_or_default();
+         let component = relative.split('/').next().unwrap_or_default();
+         ensure!(
+-            !matches!(
+-                component.to_ascii_lowercase().as_str(),
+-                "patches" | "jarmods"
+-            ),
++            !matches!(component_key(component).as_str(), "patches" | "jarmods"),
+             "Prism custom patches and jar mods are not supported"
+         );
+         if let Some(relative) = selected_path(entry, &roots[0]) {
+             let component = relative.split('/').next().unwrap_or_default();
+             ensure!(
+-                !component.eq_ignore_ascii_case("jarmods"),
++                component_key(component) != "jarmods",
+                 "Prism custom patches and jar mods are not supported"
+             );
+         }
+@@ -249,7 +201,7 @@ fn parse(
+         } else {
+             format!("{prefix}/")
+         };
+-        let normalized = name.to_ascii_lowercase();
++        let normalized = component_key(name);
+         match normalized.as_str() {
+             "mcbbs.packmeta" | "modpack.json" | "ftb.json" => {
+                 anyhow::bail!("this launcher-specific pack format is not supported");
+@@ -304,7 +256,7 @@ fn parse(
+         plain::parse(archive, entries, source_name)?
+     };
+     validate_content_paths(entries, &inspection)?;
+-    inspection.content_entries = content_entries(entries, &inspection);
++    inspection.content_entries = overlay_review::content_entries(archive, entries, &inspection)?;
+     Ok(inspection)
+ }
+ 
+@@ -318,14 +270,18 @@ fn archive_name(path: &Path) -> &str {
+ fn is_mrpack(path: &Path) -> bool {
+     path.extension()
+         .and_then(|extension| extension.to_str())
+-        .is_some_and(|extension| extension.eq_ignore_ascii_case("mrpack"))
++        .is_some_and(|extension| component_key(extension) == "mrpack")
+ }
+ 
+ fn selected_path<'a>(entry: &'a Entry, root: &str) -> Option<&'a str> {
++    relative_path(&entry.path, root)
++}
++
++fn relative_path<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+     if root.is_empty() {
+-        Some(&entry.path)
++        Some(path)
+     } else {
+-        entry.path.strip_prefix(root)?.strip_prefix('/')
++        path.strip_prefix(root)?.strip_prefix('/')
+     }
+ }
+ 
+@@ -342,34 +298,18 @@ fn layer_roots(inspection: &PackInspection) -> Vec<String> {
+     }
+ }
+ 
+-fn content_entries(entries: &[Entry], inspection: &PackInspection) -> Vec<ContentEntry> {
+-    let mut result = Vec::new();
+-    for root in layer_roots(inspection) {
+-        for entry in entries {
+-            let Some(path) = selected_path(entry, &root) else {
+-                continue;
+-            };
+-            let version_metadata = inspection.format == PackFormat::Plain
+-                && path.starts_with("versions/")
+-                && path.ends_with(".json");
+-            if version_metadata || !excluded_for(inspection, path, entry.directory) {
+-                result.push(ContentEntry {
+-                    path: entry.path.clone(),
+-                    size: entry.size,
+-                    directory: entry.directory,
+-                });
+-            }
+-        }
+-    }
+-    result.sort();
+-    result
+-}
+-
+ fn excluded(path: &str, directory: bool) -> bool {
+-    let components = path.split('/').collect::<Vec<_>>();
+-    for (index, component) in components.iter().enumerate() {
+-        let last = index + 1 == components.len();
+-        if crate::game_import::is_excluded_entry(component, !last || directory, index == 0) {
++    let mut components = path.split('/').enumerate().peekable();
++    while let Some((index, component)) = components.next() {
++        let key = component_key(component);
++        let top = index == 0;
++        if (top && matches!(key.as_str(), "logs" | "crash-reports"))
++            || crate::game_import::is_excluded_entry(
++                &key,
++                components.peek().is_some() || directory,
++                top,
++            )
++        {
+             return true;
+         }
+     }
+@@ -377,22 +317,18 @@ fn excluded(path: &str, directory: bool) -> bool {
+ }
+ 
+ fn excluded_for(inspection: &PackInspection, path: &str, directory: bool) -> bool {
+-    let first = path
+-        .split('/')
+-        .next()
+-        .unwrap_or_default()
+-        .to_ascii_lowercase();
+-    if matches!(first.as_str(), "logs" | "crash-reports") || excluded(path, directory) {
++    if excluded(path, directory) {
+         return true;
+     }
+     if inspection.format != PackFormat::Plain {
+         return false;
+     }
++    let first = component_key(path.split('/').next().unwrap_or_default());
+     if matches!(
+         first.as_str(),
+         "versions" | "libraries" | "assets" | "runtime" | "runtimes" | "jre" | "java"
+     ) || first.starts_with("launcher_")
+-        || first.starts_with(".block-")
++        || paths::reserved(path)
+     {
+         return true;
+     }
+@@ -404,13 +340,9 @@ fn excluded_for(inspection: &PackInspection, path: &str, directory: bool) -> boo
+ }
+ 
+ fn validate_content_paths(entries: &[Entry], inspection: &PackInspection) -> anyhow::Result<()> {
+-    let mut paths = BTreeMap::new();
++    let mut paths = PortablePaths::default();
+     for file in &inspection.files {
+-        ensure!(
+-            !excluded(&file.path, false),
+-            "pack declares a file reserved for launcher or credential data"
+-        );
+-        record_path(&mut paths, &file.path, false, false)?;
++        paths.declaration(&file.path)?;
+     }
+     for root in layer_roots(inspection) {
+         for entry in entries {
+@@ -420,15 +352,7 @@ fn validate_content_paths(entries: &[Entry], inspection: &PackInspection) -> any
+             if excluded_for(inspection, path, entry.directory) {
+                 continue;
+             }
+-            ensure!(
+-                !path
+-                    .split('/')
+-                    .next()
+-                    .unwrap_or_default()
+-                    .starts_with(".block-"),
+-                "pack content uses a reserved launcher path"
+-            );
+-            record_path(&mut paths, path, entry.directory, true)?;
++            paths.overlay(path, entry.directory)?;
+         }
+     }
+     Ok(())
+@@ -439,9 +363,31 @@ fn validate_content_paths(entries: &[Entry], inspection: &PackInspection) -> any
+ /// # Errors
+ /// Rejects unsupported, ambiguous, malformed or unsafe packs.
+ pub fn inspect(path: &Path) -> anyhow::Result<PackInspection> {
+-    let mut archive = open_archive(path)?;
++    inspect_source(path, path)
++}
++
++/// Inspect a local archive and return a URL-free snapshot of its source facts.
++///
++/// The snapshot precedes any target or optional-file edits to the inspection.
++///
++/// # Errors
++/// Rejects unsupported, ambiguous, malformed or unsafe packs.
++pub fn inspect_with_review(path: &Path) -> anyhow::Result<(PackInspection, ImportReview)> {
++    let source = path.canonicalize()?;
++    let inspected = inspect_source(&source, path)?;
++    let review = overlay_review::review(source, &inspected);
++    Ok((inspected, review))
++}
++
++fn inspect_source(source: &Path, offered_path: &Path) -> anyhow::Result<PackInspection> {
++    let mut archive = open_archive(source)?;
+     let entries = entries(&mut archive)?;
+-    parse(&mut archive, &entries, archive_name(path), is_mrpack(path))
++    parse(
++        &mut archive,
++        &entries,
++        archive_name(offered_path),
++        is_mrpack(offered_path),
++    )
+ }
+ 
+ /// Copy only the approved local content into a new empty private directory.
+@@ -461,7 +407,14 @@ pub fn extract_overrides(
+     ensure!(!cancel.is_cancelled(), "pack import cancelled");
+     let mut archive = open_archive(path)?;
+     let entries = entries(&mut archive)?;
+-    let mut current = parse(&mut archive, &entries, archive_name(path), is_mrpack(path))?;
++    // This path locates the bytes, not a new offer. Plain has no embedded name;
++    // standard names and format markers must still be parsed from the archive.
++    let mut current = parse(
++        &mut archive,
++        &entries,
++        inspected.source_name()?,
++        inspected.format == PackFormat::Modrinth,
++    )?;
+     if current.format == PackFormat::Plain
+         && inspected.target_evidence == TargetEvidence::UserSelected
+     {
+@@ -473,7 +426,7 @@ pub fn extract_overrides(
+     }
+     ensure!(
+         &current == inspected,
+-        "pack metadata changed; inspect it again"
++        "pack metadata changed; inspect it again (manifest or overlay content differs)"
+     );
+     fs::create_dir(destination)?;
+     for root in layer_roots(&current) {
+diff --git a/crates/block-launcher/src/modpack/archive/tests.rs b/crates/block-launcher/src/modpack/archive/tests.rs
+index 360c805..4f7dd75 100644
+--- a/crates/block-launcher/src/modpack/archive/tests.rs
++++ b/crates/block-launcher/src/modpack/archive/tests.rs
+@@ -5,7 +5,10 @@ use sha1::Digest as _;
+ use tokio_util::sync::CancellationToken;
+ use zip::{ZipWriter, write::SimpleFileOptions};
+ 
+-use super::{extract_overrides, inspect};
++use super::{extract_overrides, inspect, inspect_with_review};
++use crate::modpack::{OverlayFile, ResourceCounts, ReviewFact, Sha256Digest};
++
++mod identity;
+ 
+ fn index(game: &str) -> Vec<u8> {
+     serde_json::to_vec(&serde_json::json!({
+@@ -99,7 +102,31 @@ fn overlays_are_ordered_and_scripts_are_copied_without_server_overrides() -> any
+         ],
+     )?;
+     let before = fs::read(&source)?;
+-    let mut inspection = inspect(&source)?;
++    let (mut inspection, review) = inspect_with_review(&source)?;
++    assert_eq!(
++        review.resources,
++        ReviewFact::Known(ResourceCounts {
++            configs: 1,
++            ..ResourceCounts::default()
++        })
++    );
++    assert_eq!(
++        review.overlays,
++        ReviewFact::Known(vec![
++            OverlayFile {
++                path: "config/example.txt".into(),
++                size: 6,
++                sha256: ReviewFact::Known(Sha256Digest(sha2::Sha256::digest(b"client").into())),
++            },
++            OverlayFile {
++                path: "kubejs/scripts/example.js".into(),
++                size: 12,
++                sha256: ReviewFact::Known(Sha256Digest(
++                    sha2::Sha256::digest(b"not executed").into(),
++                )),
++            },
++        ])
++    );
+     assert!(inspection.select_target("1.21.1".into(), None).is_err());
+     let target = temp.path().join("overrides");
+     extract_overrides(&source, &inspection, &target, &CancellationToken::new())?;
+@@ -138,6 +165,20 @@ fn rejects_escape_case_conflicts_and_file_directory_conflicts() -> anyhow::Resul
+             "download-case",
+             vec![("overrides/Mods/example.jar", b"override".as_slice())],
+         ),
++        (
++            "cross-layer canonical alias",
++            vec![
++                ("overrides/config/café.cfg", b"base".as_slice()),
++                (
++                    "client-overrides/config/cafe\u{301}.cfg",
++                    b"client".as_slice(),
++                ),
++            ],
++        ),
++        (
++            "declared directory alias",
++            vec![("overrides/mod\u{17f}/example.jar", b"override".as_slice())],
++        ),
+         ("drive", vec![("overrides/C:/outside", b"x".as_slice())]),
+     ] {
+         let mut files = vec![("modrinth.index.json", index.as_slice())];
+@@ -225,6 +266,11 @@ fn broken_or_unsupported_pack_markers_never_fall_back_to_plain() -> anyhow::Resu
+     for (marker, value) in [
+         ("wrapper/modrinth.index.json", b"{}".as_slice()),
+         ("wrapper/manifest.json", b"{}".as_slice()),
++        // Valid manifest bytes must neither enable a noncanonical marker nor fall back to Plain.
++        (
++            "wrapper/manifeſt.json",
++            br#"{"manifestType":"minecraftModpack","manifestVersion":1,"name":"Alias","minecraft":{"version":"1.20.1"},"files":[]}"#.as_slice(),
++        ),
+         ("wrapper/mmc-pack.json", b"{}".as_slice()),
+         ("wrapper/instance.cfg", b"name=Example".as_slice()),
+         ("wrapper/mcbbs.packmeta", b"{}".as_slice()),
+@@ -371,6 +417,24 @@ fn cancellation_does_not_create_the_staging_directory() -> anyhow::Result<()> {
+     Ok(())
+ }
+ 
++#[test]
++fn same_size_overlay_replacement_requires_reinspection() -> anyhow::Result<()> {
++    let temp = tempfile::tempdir()?;
++    let source = temp.path().join("plain.zip");
++    pack(&source, &[("config/value.txt", b"old")])?;
++    let mut inspection = inspect(&source)?;
++    inspection.select_target("1.20.1".into(), None)?;
++    pack(&source, &[("config/value.txt", b"new")])?;
++
++    let target = temp.path().join("result");
++    let error = extract_overrides(&source, &inspection, &target, &CancellationToken::new())
++        .err()
++        .context("a same-size replacement was accepted")?;
++    assert!(error.to_string().contains("inspect it again"));
++    assert!(!target.exists());
++    Ok(())
++}
++
+ #[test]
+ fn existing_destination_is_never_overwritten() -> anyhow::Result<()> {
+     let temp = tempfile::tempdir()?;
+diff --git a/crates/block-launcher/src/modpack/curseforge.rs b/crates/block-launcher/src/modpack/curseforge.rs
+index eed5f62..13aad9a 100644
+--- a/crates/block-launcher/src/modpack/curseforge.rs
++++ b/crates/block-launcher/src/modpack/curseforge.rs
+@@ -82,6 +82,7 @@ pub(super) fn parse(bytes: &[u8]) -> anyhow::Result<PackInspection> {
+     let missing_files = missing_files(&manifest.files)?;
+     Ok(PackInspection {
+         format: PackFormat::CurseForge,
++        plain_source_name: None,
+         name: text(&manifest.name, "modpack name")?,
+         version: manifest
+             .version
+diff --git a/crates/block-launcher/src/modpack/descriptor.rs b/crates/block-launcher/src/modpack/descriptor.rs
+index 1882824..248304c 100644
+--- a/crates/block-launcher/src/modpack/descriptor.rs
++++ b/crates/block-launcher/src/modpack/descriptor.rs
+@@ -94,12 +94,11 @@ pub(crate) fn from_inspection(
+         inspection.target_confirmed(),
+         "select the pack's Minecraft and loader target"
+     );
+-    declared_optional_files(inspection, &selection.optional_files)?;
+-    declared_optional_curse_files(inspection, &selection.optional_curse_files)?;
++    validate_selection(inspection, selection)?;
+     let descriptor = PackDescriptor {
+         schema_version: SCHEMA_VERSION,
+         format: inspection.format,
+-        name: inspection.name.clone(),
++        name: inspection.source_name()?.to_owned(),
+         version: inspection.version.clone(),
+         minecraft_version: inspection
+             .minecraft_version
+@@ -125,14 +124,18 @@ pub(crate) fn from_inspection(
+                 project_id: missing.project_id,
+                 file_id: missing.file_id,
+                 required: missing.required,
+-                selected: missing.required
+-                    || selection
+-                        .optional_curse_files
+-                        .contains(&(missing.project_id, missing.file_id)),
++                selected: missing.selected_by(selection),
+             })
+             .collect(),
+         content: inspection.content.clone(),
+-        content_entries: inspection.content_entries.clone(),
++        content_entries: inspection
++            .content_entries
++            .iter()
++            .map(|entry| ContentEntry {
++                sha256: None,
++                ..entry.clone()
++            })
++            .collect(),
+     };
+     descriptor.validate()?;
+     Ok(descriptor)
+@@ -157,7 +160,12 @@ impl PackDescriptor {
+                     == inspection.minecraft_version.as_deref()
+                     && self.loader == inspection.loader))
+             && self.content == inspection.content
+-            && self.content_entries == inspection.content_entries
++            && self.content_entries.len() == inspection.content_entries.len()
++            && self
++                .content_entries
++                .iter()
++                .zip(&inspection.content_entries)
++                .all(|(stored, inspected)| stored.same_declaration(inspected))
+             && normalized_file_keys(self.files.iter().map(stored_file_key))
+                 == normalized_file_keys(inspection.files.iter().map(inspected_file_key))
+             && normalized_missing_keys(self.missing_files.iter().map(stored_missing_key))
+@@ -193,21 +201,13 @@ impl PackDescriptor {
+             text(version, "loader version")?;
+         }
+         self.validate_content()?;
+-        let mut content = BTreeSet::new();
++        let mut content = super::archive::PortablePaths::default();
+         for entry in &self.content_entries {
+-            super::archive::validate_pack_path(&entry.path)?;
+-            ensure!(
+-                content.insert(entry.path.as_str()),
+-                "pack metadata declares the same content entry twice"
+-            );
++            content.entry(&entry.path, entry.directory)?;
+         }
+-        let mut paths = BTreeSet::new();
++        let mut paths = super::archive::PortablePaths::default();
+         for file in &self.files {
+-            destination_path(&file.path)?;
+-            ensure!(
+-                paths.insert(file.path.as_str()),
+-                "pack metadata declares the same file twice"
+-            );
++            paths.declaration(&file.path)?;
+             digest(&file.sha1, SHA1_HEX, "sha1 hash")?;
+             digest(&file.sha512, SHA512_HEX, "sha512 hash")?;
+             ensure!(
+@@ -382,6 +382,15 @@ fn normalized_missing_keys(keys: impl Iterator<Item = MissingKey>) -> Vec<Missin
+     keys
+ }
+ 
++/// Draft selections may only name optional files in the current inspection.
++pub(super) fn validate_selection(
++    inspection: &PackInspection,
++    selection: &PackSelection,
++) -> anyhow::Result<()> {
++    declared_optional_files(inspection, &selection.optional_files)?;
++    declared_optional_curse_files(inspection, &selection.optional_curse_files)
++}
++
+ /// A selected optional file key must name one declared optional file.
+ fn declared_optional_files(
+     inspection: &PackInspection,
+@@ -420,21 +429,6 @@ fn declared_optional_curse_files(
+     Ok(())
+ }
+ 
+-/// A declared file is written under the instance's game content, never into the
+-/// launcher's own metadata.
+-fn destination_path(path: &str) -> anyhow::Result<()> {
+-    super::archive::validate_pack_path(path)?;
+-    ensure!(
+-        !path
+-            .split('/')
+-            .next()
+-            .unwrap_or_default()
+-            .starts_with(".block-"),
+-        "pack metadata writes into a reserved launcher path"
+-    );
+-    Ok(())
+-}
+-
+ fn digest(value: &str, digits: usize, what: &str) -> anyhow::Result<()> {
+     ensure!(
+         value.len() == digits
+@@ -547,6 +541,7 @@ mod tests {
+ 
+     fn modrinth(files: Vec<PackFile>) -> PackInspection {
+         PackInspection {
++            plain_source_name: None,
+             format: PackFormat::Modrinth,
+             name: "Example Pack".to_owned(),
+             version: Some("1.0.0".to_owned()),
+@@ -564,6 +559,7 @@ mod tests {
+ 
+     fn curseforge(missing_files: Vec<CurseFile>) -> PackInspection {
+         PackInspection {
++            plain_source_name: None,
+             format: PackFormat::CurseForge,
+             name: "Example Pack".to_owned(),
+             version: Some("2.1.0".to_owned()),
+@@ -839,7 +835,7 @@ mod tests {
+         let instance = temp.path().join("instance");
+         let base = base_document()?;
+ 
+-        let cases: [JsonCase; 7] = [
++        let cases: [JsonCase; 8] = [
+             ("parent escape", |document| {
+                 document["files"][0]["path"] = json!("../escape.jar");
+             }),
+@@ -856,6 +852,12 @@ mod tests {
+                 let first = document["files"][0].clone();
+                 document["files"] = json!([first.clone(), first]);
+             }),
++            ("equivalent declarations", |document| {
++                let mut other = document["files"][0].clone();
++                document["files"][0]["path"] = json!("config/café.cfg");
++                other["path"] = json!("config/cafe\u{301}.cfg");
++                document["files"] = json!([document["files"][0], other]);
++            }),
+             ("sha1", |document| {
+                 document["files"][0]["sha1"] = json!("abc")
+             }),
+diff --git a/crates/block-launcher/src/modpack/mod.rs b/crates/block-launcher/src/modpack/mod.rs
+index 018debc..94ec6c2 100644
+--- a/crates/block-launcher/src/modpack/mod.rs
++++ b/crates/block-launcher/src/modpack/mod.rs
+@@ -14,9 +14,14 @@ mod mrpack;
+ mod plain;
+ pub(crate) mod prepare;
+ mod prism;
++mod review;
+ 
+ use archive::validate_pack_path;
+-pub use archive::{extract_overrides, inspect};
++pub use archive::{extract_overrides, inspect, inspect_with_review};
++pub use review::{
++    ImportReview, ImportReviewSource, ImportReviewStatus, OverlayFile, PublicationIdentity,
++    ResourceCounts, ReviewDependency, ReviewDependencyId, ReviewFact, Sha256Digest,
++};
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "snake_case")]
+@@ -48,6 +53,8 @@ pub struct PackInspection {
+     pub has_mods: bool,
+     pub files: Vec<PackFile>,
+     pub missing_files: Vec<CurseFile>,
++    // A Plain archive's source label comes from the offer, not its bytes.
++    plain_source_name: Option<String>,
+     content: PackContent,
+     content_entries: Vec<ContentEntry>,
+     archive_prefix: String,
+@@ -59,6 +66,14 @@ struct ContentEntry {
+     path: String,
+     size: u64,
+     directory: bool,
++    #[serde(skip)]
++    sha256: Option<Sha256Digest>,
++}
++
++impl ContentEntry {
++    fn same_declaration(&self, other: &Self) -> bool {
++        self.path == other.path && self.size == other.size && self.directory == other.directory
++    }
+ }
+ 
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+@@ -108,6 +123,40 @@ pub struct PackSelection {
+ }
+ 
+ impl PackInspection {
++    fn source_name(&self) -> anyhow::Result<&str> {
++        if let Some(original) = &self.plain_source_name {
++            anyhow::ensure!(
++                original == &self.name,
++                "pack name changed; inspect it again"
++            );
++            return Ok(original);
++        }
++        Ok(&self.name)
++    }
++
++    /// Preview the current draft without changing the original source facts.
++    ///
++    /// # Errors
++    /// Rejects keys that are stale or refer to required entries.
++    pub fn review_status(&self, selection: &PackSelection) -> anyhow::Result<ImportReviewStatus> {
++        descriptor::validate_selection(self, selection)?;
++        Ok(self.status_for_valid_selection(selection))
++    }
++
++    fn status_for_valid_selection(&self, selection: &PackSelection) -> ImportReviewStatus {
++        if !self.target_confirmed() {
++            ImportReviewStatus::NeedsTarget
++        } else if self
++            .missing_files
++            .iter()
++            .any(|file| file.selected_by(selection))
++        {
++            ImportReviewStatus::UnverifiedSelectedFiles
++        } else {
++            ImportReviewStatus::Ready
++        }
++    }
++
+     /// The target must be identified by the pack or explicitly chosen.
+     #[must_use]
+     pub fn target_confirmed(&self) -> bool {
+@@ -167,6 +216,13 @@ impl PackInspection {
+ }
+ 
+ impl CurseFile {
++    fn selected_by(&self, selection: &PackSelection) -> bool {
++        self.required
++            || selection
++                .optional_curse_files
++                .contains(&(self.project_id, self.file_id))
++    }
++
+     #[must_use]
+     pub fn project_url(&self) -> String {
+         format!("https://www.curseforge.com/projects/{}", self.project_id)
+diff --git a/crates/block-launcher/src/modpack/mrpack.rs b/crates/block-launcher/src/modpack/mrpack.rs
+index 2e29d77..5e7a220 100644
+--- a/crates/block-launcher/src/modpack/mrpack.rs
++++ b/crates/block-launcher/src/modpack/mrpack.rs
+@@ -7,8 +7,6 @@
+ //! support it, is left to the version metadata lookup. Download URLs stay
+ //! transient: errors and `Debug` output never repeat them.
+ 
+-use std::collections::HashSet;
+-
+ use anyhow::{Context as _, bail, ensure};
+ use serde_json::{Map, Value};
+ 
+@@ -47,6 +45,7 @@ pub(super) fn parse(bytes: &[u8]) -> anyhow::Result<PackInspection> {
+     let files = files(&index)?;
+     Ok(PackInspection {
+         format: PackFormat::Modrinth,
++        plain_source_name: None,
+         name,
+         version: Some(version),
+         minecraft_version: Some(minecraft_version),
+@@ -169,7 +168,7 @@ fn files(index: &Value) -> anyhow::Result<Vec<PackFile>> {
+         "Modrinth pack declares too many files"
+     );
+     let mut files = Vec::with_capacity(declared.len());
+-    let mut destinations = Vec::with_capacity(declared.len());
++    let mut destinations = super::archive::PortablePaths::default();
+     for entry in declared {
+         ensure!(entry.is_object(), "Modrinth pack file is not an object");
+         let path = entry
+@@ -186,7 +185,7 @@ fn files(index: &Value) -> anyhow::Result<Vec<PackFile>> {
+             .context("Modrinth pack file has no size")?;
+         let urls = downloads(entry)?;
+         if let Some(required) = client {
+-            destinations.push(destination_key(path));
++            destinations.declaration(path)?;
+             files.push(PackFile {
+                 path: path.to_owned(),
+                 sha1,
+@@ -197,40 +196,9 @@ fn files(index: &Value) -> anyhow::Result<Vec<PackFile>> {
+             });
+         }
+     }
+-    ensure_unique_destinations(&destinations)?;
+     Ok(files)
+ }
+ 
+-/// Case-insensitive portable form used only to detect ambiguous destinations.
+-fn destination_key(path: &str) -> String {
+-    path.split(['/', '\\'])
+-        .filter(|segment| !segment.is_empty())
+-        .collect::<Vec<_>>()
+-        .join("/")
+-        .to_ascii_lowercase()
+-}
+-
+-fn ensure_unique_destinations(destinations: &[String]) -> anyhow::Result<()> {
+-    let mut declared = HashSet::new();
+-    for destination in destinations {
+-        ensure!(
+-            declared.insert(destination.as_str()),
+-            "Modrinth pack declares the same destination twice"
+-        );
+-    }
+-    for destination in destinations {
+-        let mut prefix = destination.as_str();
+-        while let Some((parent, _)) = prefix.rsplit_once('/') {
+-            ensure!(
+-                !declared.contains(parent),
+-                "Modrinth pack declares a file where another file needs a directory"
+-            );
+-            prefix = parent;
+-        }
+-    }
+-    Ok(())
+-}
+-
+ /// Map the client environment to the launcher's required/optional selection.
+ ///
+ /// `None` means the file is not installed locally. The server value never changes
+diff --git a/crates/block-launcher/src/modpack/plain.rs b/crates/block-launcher/src/modpack/plain.rs
+index 6b5e22f..e05eb8e 100644
+--- a/crates/block-launcher/src/modpack/plain.rs
++++ b/crates/block-launcher/src/modpack/plain.rs
+@@ -63,6 +63,7 @@ pub(super) fn parse(
+     Ok(PackInspection {
+         format: PackFormat::Plain,
+         name: source_name.to_owned(),
++        plain_source_name: Some(source_name.to_owned()),
+         version: None,
+         minecraft_version: target.minecraft_version,
+         loader: target.loader,
+@@ -95,12 +96,12 @@ fn game_root(entries: &[Entry]) -> anyhow::Result<String> {
+         let Some(second) = parts.next() else {
+             continue;
+         };
+-        if !CONTENT_DIRECTORIES.contains(&wrapper.to_ascii_lowercase().as_str())
++        if !CONTENT_DIRECTORIES.contains(&archive::component_key(wrapper).as_str())
+             && marker_child(entry, wrapper)
+         {
+             roots.insert(wrapper.to_owned());
+         }
+-        if NAMED_ROOTS.contains(&second.to_ascii_lowercase().as_str())
++        if NAMED_ROOTS.contains(&archive::component_key(second).as_str())
+             && marker_child(entry, &format!("{wrapper}/{second}"))
+         {
+             roots.insert(format!("{wrapper}/{second}"));
+@@ -133,7 +134,7 @@ fn marker_child(entry: &Entry, root: &str) -> bool {
+     let (first, deeper) = rest
+         .split_once('/')
+         .map_or((rest, false), |(first, _)| (first, true));
+-    let child = first.to_ascii_lowercase();
++    let child = archive::component_key(first);
+     // A deeper path implies that its first component is a directory.
+     if deeper || entry.directory {
+         CONTENT_DIRECTORIES.contains(&child.as_str())
+@@ -263,7 +264,7 @@ fn has_mods(entries: &[Entry], root: &str) -> bool {
+             let mut parts = rest.split('/');
+             parts
+                 .next()
+-                .is_some_and(|first| first.eq_ignore_ascii_case("mods"))
++                .is_some_and(|first| archive::component_key(first) == "mods")
+                 && parts.next().is_some()
+         })
+     })
+diff --git a/crates/block-launcher/src/modpack/prism.rs b/crates/block-launcher/src/modpack/prism.rs
+index dd4a082..26041b1 100644
+--- a/crates/block-launcher/src/modpack/prism.rs
++++ b/crates/block-launcher/src/modpack/prism.rs
+@@ -62,6 +62,7 @@ pub(super) fn parse(pack: &[u8], cfg: &[u8], game_root: &str) -> anyhow::Result<
+     let (minecraft_version, loader) = components(&document.components)?;
+     Ok(PackInspection {
+         format: PackFormat::Prism,
++        plain_source_name: None,
+         name: instance_name(cfg)?,
+         version: None,
+         minecraft_version: Some(minecraft_version),
+diff --git a/crates/block-launcher/src/game_import/directory_review.rs b/crates/block-launcher/src/game_import/directory_review.rs
+new file mode 100644
+index 0000000..cd902de
+--- /dev/null
++++ b/crates/block-launcher/src/game_import/directory_review.rs
+@@ -0,0 +1,101 @@
++//! Directory references have source facts, but no install overlay or file selection.
++use crate::catalog::LoaderKind as TargetLoader;
++use crate::modpack::{
++    ImportReview, ImportReviewSource, ImportReviewStatus, PublicationIdentity, ResourceCounts,
++    ReviewFact,
++};
++
++use super::{GameCandidate, GameDataEvidence, LoaderKind, LocalVersion};
++
++#[cfg(unix)]
++mod inventory;
++#[cfg(unix)]
++use inventory::scan;
++#[cfg(test)]
++mod tests;
++
++type Inventory = (ReviewFact<usize>, ReviewFact<ResourceCounts>);
++const UNKNOWN: Inventory = (ReviewFact::Unknown, ReviewFact::Unknown);
++
++/// Inspect an existing discovery offer, not an editable data-policy destination.
++/// For unknown game data, the source identifies the installation root; no data
++/// counts are inferred there. Registration still verifies its own receipt.
++#[must_use]
++pub fn inspect_directory(candidate: &GameCandidate) -> ImportReview {
++    let data = match &candidate.data {
++        GameDataEvidence::Shared { directory } | GameDataEvidence::Isolated { directory } => {
++            Some(directory.as_path())
++        }
++        GameDataEvidence::Unknown => None,
++    }
++    .and_then(|path| scan(path).map(|counts| (path, counts)));
++    let (directory, (client_mods, resources), isolation) = match data {
++        Some((path, counts)) => (path, counts, ReviewFact::Known(candidate.data.clone())),
++        None => (
++            candidate.resource_directory.as_path(),
++            UNKNOWN,
++            ReviewFact::Unknown,
++        ),
++    };
++    let loader = candidate.loader.as_ref().map_or(ReviewFact::Unknown, |l| {
++        let kind = match l.kind {
++            LoaderKind::Vanilla => return ReviewFact::Known(None),
++            LoaderKind::Fabric => TargetLoader::Fabric,
++            LoaderKind::Quilt => TargetLoader::Quilt,
++            LoaderKind::Forge => TargetLoader::Forge,
++            LoaderKind::NeoForge => TargetLoader::NeoForge,
++        };
++        ReviewFact::Known(Some((kind, l.version.clone())))
++    });
++    ImportReview {
++        source: ImportReviewSource::Directory {
++            game_directory: directory.into(),
++        },
++        name: candidate.name.clone(),
++        source_version: candidate.version_id.as_deref().map(str::to_owned),
++        minecraft_version: candidate
++            .minecraft_version
++            .clone()
++            .map_or(ReviewFact::Unknown, ReviewFact::Known),
++        loader,
++        client_mods,
++        resources,
++        overlays: ReviewFact::NotApplicable,
++        isolation,
++        status: status(candidate),
++        dependencies: Vec::new(),
++        publication: PublicationIdentity::Unknown,
++    }
++}
++
++fn status(candidate: &GameCandidate) -> ImportReviewStatus {
++    let unsupported = |reason| ImportReviewStatus::Unsupported { reason };
++    if !candidate.importable {
++        return unsupported(
++            candidate
++                .unsupported_reason
++                .clone()
++                .unwrap_or_else(|| "Unresolved installation".into()),
++        );
++    }
++    match &candidate.version_id {
++        Some(version @ LocalVersion::Reviewed(_)) => {
++            match candidate.verify_review(&candidate.resource_directory, version) {
++                Ok(()) => ImportReviewStatus::Ready,
++                Err(error) => unsupported(format!("Rescan required: {error}")),
++            }
++        }
++        Some(LocalVersion::Invalid { error, .. }) => unsupported(error.to_string()),
++        Some(LocalVersion::Direct(_)) | None => {
++            unsupported("Rescan required: no reviewed version".into())
++        }
++    }
++}
++
++#[cfg(not(unix))]
++fn scan(path: &std::path::Path) -> Option<Inventory> {
++    // Presence only; do not re-open a validated path for enumeration.
++    std::fs::symlink_metadata(path)
++        .is_ok_and(|m| m.is_dir())
++        .then_some(UNKNOWN)
++}
+diff --git a/crates/block-launcher/src/game_import/directory_review/inventory.rs b/crates/block-launcher/src/game_import/directory_review/inventory.rs
+new file mode 100644
+index 0000000..6160e6a
+--- /dev/null
++++ b/crates/block-launcher/src/game_import/directory_review/inventory.rs
+@@ -0,0 +1,97 @@
++//! Inventory names and file types only. Never open a regular file.
++use super::{Inventory, ResourceCounts, ReviewFact};
++use crate::game_import::is_excluded_entry;
++use rustix::{
++    fd::OwnedFd,
++    fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, openat, statat},
++    io::Errno,
++};
++use std::{
++    collections::BTreeSet,
++    ffi::OsStr,
++    os::unix::ffi::OsStrExt as _,
++    path::{Component, Path},
++};
++
++const MAX_ENTRIES: usize = 16_384;
++const MAX_DEPTH: usize = 16;
++const FLAGS: OFlags = OFlags::RDONLY
++    .union(OFlags::DIRECTORY)
++    .union(OFlags::NOFOLLOW)
++    .union(OFlags::CLOEXEC);
++
++fn source_root(path: &Path) -> rustix::io::Result<OwnedFd> {
++    let mut components = path.components();
++    if components.next() != Some(Component::RootDir) {
++        return Err(Errno::INVAL);
++    }
++    let mut dir = openat(CWD, "/", FLAGS, Mode::empty())?;
++    for part in components {
++        let Component::Normal(name) = part else {
++            return Err(Errno::INVAL);
++        };
++        dir = openat(&dir, name, FLAGS, Mode::empty())?;
++    }
++    Ok(dir)
++}
++
++pub(super) fn scan(path: &Path) -> Option<Inventory> {
++    let root = source_root(path).ok()?;
++    let mut remaining = MAX_ENTRIES;
++    let mut count = |name| -> Option<usize> {
++        match openat(&root, name, FLAGS, Mode::empty()) {
++            Ok(fd) => files(fd, &mut remaining, 1).ok(),
++            Err(Errno::NOENT) => Some(0),
++            Err(_) => None,
++        }
++    };
++    let mods = match count("mods") {
++        Some(0) => ReviewFact::Known(0),
++        Some(_) | None => ReviewFact::Unknown,
++    };
++    let resources = (|| {
++        Some(ResourceCounts {
++            configs: count("config")?,
++            resource_packs: count("resourcepacks")?,
++            shader_packs: count("shaderpacks")?,
++            saves: count("saves")?,
++        })
++    })()
++    .map_or(ReviewFact::Unknown, ReviewFact::Known);
++    Some((mods, resources))
++}
++
++fn files(fd: OwnedFd, remaining: &mut usize, depth: usize) -> rustix::io::Result<usize> {
++    let mut entries = Dir::new(fd)?;
++    let mut seen = BTreeSet::new();
++    let mut total = 0;
++    while let Some(entry) = entries.read() {
++        let entry = entry?;
++        let name = OsStr::from_bytes(entry.file_name().to_bytes());
++        if name == "." || name == ".." {
++            continue;
++        }
++        *remaining = remaining.checked_sub(1).ok_or(Errno::TOOBIG)?;
++        let text = name.to_str().ok_or(Errno::ILSEQ)?;
++        // Apply both exclusions before stat/open, including credential subtrees
++        // nested inside an otherwise permitted category.
++        if is_excluded_entry(text, false, true) || is_excluded_entry(text, true, true) {
++            continue;
++        }
++        if !seen.insert(name.to_owned()) {
++            continue;
++        }
++        let parent = entries.fd()?;
++        let stat = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
++        match FileType::from_raw_mode(stat.st_mode) {
++            FileType::RegularFile => total += 1,
++            FileType::Directory if depth < MAX_DEPTH => {
++                let child = openat(parent, name, FLAGS, Mode::empty())?;
++                total += files(child, remaining, depth + 1)?;
++            }
++            // No count can be proved for a linked, special or over-depth entry.
++            _ => return Err(Errno::INVAL),
++        }
++    }
++    Ok(total)
++}
+diff --git a/crates/block-launcher/src/game_import/directory_review/tests.rs b/crates/block-launcher/src/game_import/directory_review/tests.rs
+new file mode 100644
+index 0000000..7abfedb
+--- /dev/null
++++ b/crates/block-launcher/src/game_import/directory_review/tests.rs
+@@ -0,0 +1,116 @@
++use super::*;
++use crate::game_import::{DiscoveryRoots, discover};
++use anyhow::Context as _;
++use std::{fs, path::Path};
++
++fn offer(root: &Path, data: &str) -> anyhow::Result<GameCandidate> {
++    let version = root.join("versions/1.20.1");
++    fs::create_dir_all(&version)?;
++    fs::write(version.join("1.20.1.json"), br#"{"id":"1.20.1"}"#)?;
++    fs::write(
++        root.join("launcher_profiles.json"),
++        serde_json::to_vec(&serde_json::json!({
++            "profiles":{"example":{"lastVersionId":"1.20.1","gameDir":data}}
++        }))?,
++    )?;
++    discover(&DiscoveryRoots {
++        official_launcher: Some(root.into()),
++        ..Default::default()
++    })
++    .candidates
++    .pop()
++    .context("fixture discovery produced no offer")
++}
++
++#[test]
++fn missing_game_data_does_not_turn_the_install_root_into_an_empty_inventory() -> anyhow::Result<()>
++{
++    let temp = tempfile::tempdir()?;
++    let root = temp.path().canonicalize()?;
++    let review = inspect_directory(&offer(&root, "absent")?);
++    assert_eq!(
++        review.source,
++        ImportReviewSource::Directory {
++            game_directory: root.clone()
++        }
++    );
++    assert_eq!(review.isolation, ReviewFact::Unknown);
++    assert_eq!((review.client_mods, review.resources), UNKNOWN);
++    assert_eq!(review.status, ImportReviewStatus::Ready);
++    assert!(!root.join("absent").exists());
++    Ok(())
++}
++
++#[test]
++fn changed_version_does_not_show_a_ready_directory_offer() -> anyhow::Result<()> {
++    let temp = tempfile::tempdir()?;
++    let candidate = offer(temp.path(), ".")?;
++    fs::write(
++        temp.path().join("versions/1.20.1/1.20.1.json"),
++        br#"{"id":"1.20.1","new":true}"#,
++    )?;
++    assert!(matches!(
++        inspect_directory(&candidate).status,
++        ImportReviewStatus::Unsupported { .. }
++    ));
++    Ok(())
++}
++
++#[cfg(unix)]
++#[test]
++fn reference_counts_only_permitted_files_at_the_actual_data_location() -> anyhow::Result<()> {
++    let temp = tempfile::tempdir()?;
++    let data = temp.path().canonicalize()?.join("external");
++    for path in [
++        "config/one",
++        "config/sub/two",
++        "config/.env",
++        "config/tokens/excluded",
++        "config/.ssh/excluded",
++        "saves/world/level.dat",
++        "resourcepacks/pack.zip",
++        "shaderpacks/one.zip",
++        "mods/unproven.jar",
++    ] {
++        let path = data.join(path);
++        fs::create_dir_all(path.parent().context("fixture path missing parent")?)?;
++        fs::write(path, b"fixture")?;
++    }
++    let review = inspect_directory(&offer(temp.path(), "external")?);
++    assert_eq!(
++        review.source,
++        ImportReviewSource::Directory {
++            game_directory: data.clone()
++        }
++    );
++    assert_eq!(
++        review.isolation,
++        ReviewFact::Known(GameDataEvidence::Isolated { directory: data })
++    );
++    assert_eq!(review.client_mods, ReviewFact::Unknown);
++    assert_eq!(
++        review.resources,
++        ReviewFact::Known(ResourceCounts {
++            configs: 2,
++            saves: 1,
++            resource_packs: 1,
++            shader_packs: 1
++        })
++    );
++    assert_eq!(review.overlays, ReviewFact::NotApplicable);
++    Ok(())
++}
++
++#[cfg(unix)]
++#[test]
++fn nested_link_does_not_count_its_targets_or_discard_independent_mod_fact() -> anyhow::Result<()> {
++    let temp = tempfile::tempdir()?;
++    let external = tempfile::tempdir()?;
++    fs::write(external.path().join("outside"), b"fixture")?;
++    fs::create_dir(temp.path().join("config"))?;
++    std::os::unix::fs::symlink(external.path(), temp.path().join("config/nested"))?;
++    let review = inspect_directory(&offer(temp.path(), ".")?);
++    assert_eq!(review.client_mods, ReviewFact::Known(0));
++    assert_eq!(review.resources, ReviewFact::Unknown);
++    Ok(())
++}
+diff --git a/crates/block-launcher/src/modpack/archive/overlay_review.rs b/crates/block-launcher/src/modpack/archive/overlay_review.rs
+new file mode 100644
+index 0000000..9539b37
+--- /dev/null
++++ b/crates/block-launcher/src/modpack/archive/overlay_review.rs
+@@ -0,0 +1,188 @@
++use std::{
++    collections::{BTreeMap, BTreeSet},
++    fs::File,
++    io::Read as _,
++    path::PathBuf,
++};
++
++use anyhow::ensure;
++use sha2::{Digest as _, Sha256};
++use zip::ZipArchive;
++
++use super::{Entry, excluded_for, layer_roots, relative_path, selected_path};
++use crate::modpack::{
++    ContentEntry, ImportReview, ImportReviewSource, OverlayFile, PackFormat, PackInspection,
++    PackSelection, PublicationIdentity, ResourceCounts, ReviewDependency, ReviewDependencyId,
++    ReviewFact, Sha256Digest,
++};
++
++const MAX_FILE_HASH_BYTES: u64 = 32 * 1024 * 1024;
++const MAX_TOTAL_HASH_BYTES: u64 = 256 * 1024 * 1024;
++
++pub(super) fn content_entries(
++    archive: &mut ZipArchive<File>,
++    entries: &[Entry],
++    inspection: &PackInspection,
++) -> anyhow::Result<Vec<ContentEntry>> {
++    let roots = layer_roots(inspection);
++    let mut result = Vec::new();
++    let mut budget = MAX_TOTAL_HASH_BYTES;
++    // Budget allocation is independent of ZIP record order.
++    let mut entries: Vec<_> = entries.iter().collect();
++    entries.sort_unstable_by_key(|entry| entry.path.as_str());
++    for entry in entries {
++        for root in &roots {
++            let Some(path) = selected_path(entry, root) else {
++                continue;
++            };
++            let permitted = !excluded_for(inspection, path, entry.directory);
++            let version_metadata = inspection.format == PackFormat::Plain
++                && path.starts_with("versions/")
++                && path.ends_with(".json");
++            if permitted || version_metadata {
++                let sha256 = if permitted && !entry.directory {
++                    hash(archive, entry, &mut budget)?
++                } else {
++                    None
++                };
++                result.push(ContentEntry {
++                    path: entry.path.clone(),
++                    size: entry.size,
++                    directory: entry.directory,
++                    sha256,
++                });
++            }
++        }
++    }
++    result.sort_unstable();
++    Ok(result)
++}
++
++fn hash(
++    archive: &mut ZipArchive<File>,
++    entry: &Entry,
++    budget: &mut u64,
++) -> anyhow::Result<Option<Sha256Digest>> {
++    if entry.size > MAX_FILE_HASH_BYTES || entry.size > *budget {
++        return Ok(None);
++    }
++    let mut input = archive.by_index(entry.index)?.take(entry.size + 1);
++    let mut digest = Sha256::new();
++    let mut read = 0;
++    let mut buffer = [0_u8; 64 * 1024];
++    loop {
++        let count = input.read(&mut buffer)?;
++        if count == 0 {
++            break;
++        }
++        read += u64::try_from(count)?;
++        digest.update(&buffer[..count]);
++    }
++    ensure!(
++        read == entry.size,
++        "pack overlay size does not match its declaration"
++    );
++    *budget -= read;
++    Ok(Some(Sha256Digest(digest.finalize().into())))
++}
++
++pub(super) fn review(file: PathBuf, inspection: &PackInspection) -> ImportReview {
++    let mut overlays = BTreeMap::new();
++    for root in layer_roots(inspection) {
++        for entry in inspection
++            .content_entries
++            .iter()
++            .filter(|entry| !entry.directory)
++        {
++            if let Some(path) = relative_path(&entry.path, &root)
++                .filter(|path| !excluded_for(inspection, path, false))
++            {
++                overlays.insert(path, entry);
++            }
++        }
++    }
++    let paths: BTreeSet<_> = overlays
++        .keys()
++        .copied()
++        .chain(inspection.files.iter().map(|file| file.path.as_str()))
++        .collect();
++    let mut resources = ResourceCounts::default();
++    let mut client_mods = ReviewFact::Known(0);
++    for path in paths {
++        let Some((directory, _)) = path.split_once('/') else {
++            continue;
++        };
++        match super::component_key(directory).as_str() {
++            "config" => resources.configs += 1,
++            "resourcepacks" => resources.resource_packs += 1,
++            "shaderpacks" => resources.shader_packs += 1,
++            "saves" => resources.saves += 1,
++            "mods" => client_mods = ReviewFact::Unknown,
++            _ => {}
++        }
++    }
++    let resources = if inspection.missing_files.is_empty() {
++        ReviewFact::Known(resources)
++    } else {
++        // ID-only declarations cannot yet be classified by destination.
++        client_mods = ReviewFact::Unknown;
++        ReviewFact::Unknown
++    };
++    ImportReview {
++        source: ImportReviewSource::Archive {
++            format: inspection.format,
++            file,
++        },
++        name: inspection.name.clone(),
++        source_version: inspection.version.clone(),
++        minecraft_version: inspection
++            .minecraft_version
++            .clone()
++            .map_or(ReviewFact::Unknown, ReviewFact::Known),
++        loader: if inspection.target_confirmed() {
++            ReviewFact::Known(
++                inspection
++                    .loader
++                    .clone()
++                    .map(|(kind, build)| (kind, Some(build))),
++            )
++        } else {
++            ReviewFact::Unknown
++        },
++        client_mods,
++        resources,
++        overlays: ReviewFact::Known(
++            overlays
++                .into_iter()
++                .map(|(path, entry)| OverlayFile {
++                    path: path.to_owned(),
++                    size: entry.size,
++                    sha256: entry.sha256.map_or(ReviewFact::Unknown, ReviewFact::Known),
++                })
++                .collect(),
++        ),
++        isolation: ReviewFact::NotApplicable,
++        status: inspection.status_for_valid_selection(&PackSelection::default()),
++        dependencies: inspection
++            .files
++            .iter()
++            .map(|file| ReviewDependency {
++                id: ReviewDependencyId::DigestPinnedDestination(file.path.clone()),
++                required: file.required,
++            })
++            .chain(
++                inspection
++                    .missing_files
++                    .iter()
++                    .map(|file| ReviewDependency {
++                        id: ReviewDependencyId::CurseForge {
++                            project_id: file.project_id,
++                            file_id: file.file_id,
++                        },
++                        required: file.required,
++                    }),
++            )
++            .collect(),
++        publication: PublicationIdentity::Unknown,
++    }
++}
+diff --git a/crates/block-launcher/src/modpack/archive/paths.rs b/crates/block-launcher/src/modpack/archive/paths.rs
+new file mode 100644
+index 0000000..a8d2a4e
+--- /dev/null
++++ b/crates/block-launcher/src/modpack/archive/paths.rs
+@@ -0,0 +1,98 @@
++use std::collections::BTreeMap;
++
++use anyhow::ensure;
++use icu_normalizer::DecomposingNormalizer;
++
++/// Comparison only: never rewrite a reviewed name, selection key or output path.
++pub(in crate::modpack) fn component_key(part: &str) -> String {
++    if part.is_ascii() {
++        return part.to_ascii_lowercase();
++    }
++    let nfd = DecomposingNormalizer::new_nfd();
++    let mut key = String::new();
++    // Lowercase alone misses final sigma and long s; uppercase alone misses
++    // capital sharp S. Dotless i stays distinct in locale-independent matching.
++    for ch in nfd
++        .normalize_iter(part.chars())
++        .flat_map(char::to_lowercase)
++    {
++        if ch == 'ı' {
++            key.push(ch);
++        } else {
++            key.extend(ch.to_uppercase());
++        }
++    }
++    nfd.normalize_iter(key.chars())
++        .map(|ch| ch.to_ascii_lowercase())
++        .collect()
++}
++
++pub(super) fn reserved(path: &str) -> bool {
++    component_key(path.split('/').next().unwrap_or_default()).starts_with(".block-")
++}
++
++#[derive(Default)]
++pub(in crate::modpack) struct PortablePaths(BTreeMap<String, PathKind>);
++
++struct PathKind {
++    spelling: String,
++    directory: bool,
++    explicit: bool,
++}
++
++impl PortablePaths {
++    pub(in crate::modpack) fn declaration(&mut self, path: &str) -> anyhow::Result<()> {
++        ensure!(
++            !reserved(path) && !super::excluded(path, false),
++            "pack declares a file reserved for launcher or credential data"
++        );
++        self.record(path, false, false)
++    }
++
++    pub(in crate::modpack) fn entry(&mut self, path: &str, directory: bool) -> anyhow::Result<()> {
++        self.record(path, directory, false)
++    }
++
++    pub(super) fn overlay(&mut self, path: &str, directory: bool) -> anyhow::Result<()> {
++        ensure!(
++            !reserved(path),
++            "pack content uses a reserved launcher path"
++        );
++        self.record(path, directory, true)
++    }
++
++    fn record(&mut self, path: &str, directory: bool, allow_overlay: bool) -> anyhow::Result<()> {
++        super::validate_pack_path(path)?;
++        let mut parts = path.split('/').peekable();
++        let mut key = String::new();
++        while let Some(part) = parts.next() {
++            if !key.is_empty() {
++                key.push('/');
++            }
++            key.push_str(&component_key(part));
++            let leaf = parts.peek().is_none();
++            let want_directory = !leaf || directory;
++            if let Some(old) = self.0.get_mut(&key) {
++                ensure!(old.spelling == part, "pack paths have equivalent spellings");
++                ensure!(
++                    old.directory == want_directory,
++                    "pack has conflicting file and directory paths"
++                );
++                if leaf {
++                    ensure!(!old.explicit || allow_overlay, "pack has a duplicate path");
++                    old.explicit = true;
++                }
++            } else {
++                self.0.insert(
++                    key.clone(),
++                    PathKind {
++                        spelling: part.to_owned(),
++                        directory: want_directory,
++                        explicit: leaf,
++                    },
++                );
++            }
++        }
++        Ok(())
++    }
++}
+diff --git a/crates/block-launcher/src/modpack/archive/tests/identity.rs b/crates/block-launcher/src/modpack/archive/tests/identity.rs
+new file mode 100644
+index 0000000..dfa6499
+--- /dev/null
++++ b/crates/block-launcher/src/modpack/archive/tests/identity.rs
+@@ -0,0 +1,171 @@
++use super::{index, pack};
++use crate::modpack::{
++    ImportReviewSource, ImportReviewStatus, ResourceCounts, ReviewFact, descriptor,
++    extract_overrides, inspect, inspect_with_review,
++};
++use std::fs;
++
++#[test]
++fn portable_categories_and_exclusions_keep_original_overlay_names() -> anyhow::Result<()> {
++    let temp = tempfile::tempdir()?;
++    let source = temp.path().join("local.zip");
++    pack(
++        &source,
++        &[
++            ("config/kept", b"ok"),
++            ("modſ/sample.jar", b"unknown"),
++            ("ſaves/World/level.dat", b"world"),
++            ("logſ/latest.log", b"omit"),
++            ("config/ſession.lock", b"omit"),
++            ("aſſets/data", b"omit"),
++            (".blocK-notes/data", b"omit"),
++        ],
++    )?;
++    let (inspected, review) = inspect_with_review(&source)?;
++    assert_eq!(review.client_mods, ReviewFact::Unknown);
++    assert_eq!(
++        review.resources,
++        ReviewFact::Known(ResourceCounts {
++            configs: 1,
++            saves: 1,
++            ..Default::default()
++        })
++    );
++    let ReviewFact::Known(overlays) = review.overlays else {
++        anyhow::bail!("missing overlay list");
++    };
++    assert_eq!(
++        overlays
++            .iter()
++            .map(|file| file.path.as_str())
++            .collect::<Vec<_>>(),
++        ["config/kept", "modſ/sample.jar", "ſaves/World/level.dat"]
++    );
++    let dest = temp.path().join("result");
++    extract_overrides(&source, &inspected, &dest, &Default::default())?;
++    assert_eq!(fs::read(dest.join("modſ/sample.jar"))?, b"unknown");
++    assert_eq!(fs::read(dest.join("ſaves/World/level.dat"))?, b"world");
++    assert_eq!(fs::read_dir(&dest)?.count(), 3);
++    assert!(!dest.join("config/ſession.lock").exists());
++    Ok(())
++}
++
++#[test]
++fn plain_mod_alias_prevents_an_automatic_vanilla_target() -> anyhow::Result<()> {
++    let temp = tempfile::tempdir()?;
++    let source = temp.path().join("game.zip");
++    let profile = (
++        "versions/1.20.1/1.20.1.json",
++        br#"{"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#.as_slice(),
++    );
++    pack(&source, &[profile])?;
++    assert_eq!(
++        inspect_with_review(&source)?.1.status,
++        ImportReviewStatus::Ready
++    );
++    pack(&source, &[profile, ("modſ/sample.jar", b"unknown")])?;
++    assert_eq!(
++        inspect_with_review(&source)?.1.status,
++        ImportReviewStatus::NeedsTarget
++    );
++    // Without the version marker, the Unicode mod directory alone still identifies the game root.
++    pack(&source, &[("modſ/sample.jar", b"unknown")])?;
++    let (inspection, review) = inspect_with_review(&source)?;
++    assert!(inspection.has_mods);
++    assert_eq!(review.client_mods, ReviewFact::Unknown);
++    let restricted = temp.path().join("game.mrpacK");
++    fs::rename(source, &restricted)?;
++    assert!(inspect_with_review(&restricted).is_err());
++    Ok(())
++}
++
++#[test]
++fn equivalent_destinations_are_rejected_before_extraction() -> anyhow::Result<()> {
++    let temp = tempfile::tempdir()?;
++    let source = temp.path().join("unicode.zip");
++    pack(
++        &source,
++        &[("config/café.cfg", b"first"), ("config/設定.cfg", b"other")],
++    )?;
++    let (inspection, review) = inspect_with_review(&source)?;
++    assert_eq!(
++        review.resources,
++        ReviewFact::Known(ResourceCounts {
++            configs: 2,
++            ..Default::default()
++        })
++    );
++    let dest = temp.path().join("clean");
++    extract_overrides(&source, &inspection, &dest, &Default::default())?;
++    assert_eq!(fs::read_dir(dest.join("config"))?.count(), 2);
++    assert_eq!(fs::read(dest.join("config/café.cfg"))?, b"first");
++    assert_eq!(fs::read(dest.join("config/設定.cfg"))?, b"other");
++
++    let dest = temp.path().join("changed");
++    for (left, right) in [
++        ("config/café.cfg", "config/cafe\u{301}.cfg"),
++        ("config/café/a", "config/cafe\u{301}/b"),
++    ] {
++        pack(&source, &[(left, b"first"), (right, b"last")])?;
++        assert!(inspect_with_review(&source).is_err(), "{left} / {right}");
++        assert!(extract_overrides(&source, &inspection, &dest, &Default::default()).is_err());
++        assert!(!dest.exists());
++    }
++    Ok(())
++}
++
++#[cfg(unix)]
++#[test]
++fn plain_review_file_reopens_with_the_offered_format_and_display_name() -> anyhow::Result<()> {
++    use std::os::unix::fs::symlink;
++
++    let temp = tempfile::tempdir()?;
++    let offered = temp.path().join("offered.zip");
++    // The canonical path locates bytes; its extension isn't a second offer.
++    let actual = temp.path().join("actual.mrpack");
++    pack(&actual, &[("config/value", b"unchanged")])?;
++    symlink(&actual, &offered)?;
++    let (mut inspected, review) = inspect_with_review(&offered)?;
++    assert_eq!(inspected, inspect(&offered)?);
++    assert_eq!(review.name, "offered");
++    let ImportReviewSource::Archive { file, .. } = review.source else {
++        anyhow::bail!("missing archive file");
++    };
++    assert_eq!(file, actual.canonicalize()?);
++    inspected.select_target("1.20.1".into(), None)?;
++    for (source, name) in [(&file, "resolved"), (&offered, "original")] {
++        let dest = temp.path().join(name);
++        extract_overrides(source, &inspected, &dest, &Default::default())?;
++        assert_eq!(fs::read(dest.join("config/value"))?, b"unchanged");
++    }
++    assert!(inspect_with_review(&actual).is_err());
++    Ok(())
++}
++
++#[test]
++fn reserved_client_declarations_cannot_reach_ready_even_when_optional() -> anyhow::Result<()> {
++    let temp = tempfile::tempdir()?;
++    let source = temp.path().join("declared.mrpack");
++    let mut manifest: serde_json::Value = serde_json::from_slice(&index("1.20.1"))?;
++    manifest["files"][0]["env"] = serde_json::json!({"client":"optional"});
++    for path in [
++        "config/.block-notes.txt",
++        ".block-notes.txt",
++        ".BLOCK-notes/a",
++    ] {
++        manifest["files"][0]["path"] = path.into();
++        pack(
++            &source,
++            &[("modrinth.index.json", &serde_json::to_vec(&manifest)?)],
++        )?;
++        let result = inspect_with_review(&source);
++        if path.starts_with("config/") {
++            let (inspection, review) = result?;
++            assert_eq!(review.status, ImportReviewStatus::Ready);
++            descriptor::from_inspection(&inspection, &Default::default())?;
++        } else {
++            assert!(result.is_err(), "accepted reserved declaration {path}");
++        }
++    }
++    Ok(())
++}
+diff --git a/crates/block-launcher/src/modpack/review.rs b/crates/block-launcher/src/modpack/review.rs
+new file mode 100644
+index 0000000..6b54d34
+--- /dev/null
++++ b/crates/block-launcher/src/modpack/review.rs
+@@ -0,0 +1,103 @@
++//! Source facts shared by archive and directory review producers.
++
++use std::path::PathBuf;
++
++use crate::{catalog::LoaderKind, game_import::GameDataEvidence};
++
++use super::PackFormat;
++
++/// A fact whose absence is not necessarily a known zero or empty list.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum ReviewFact<T> {
++    Known(T),
++    Unknown,
++    NotApplicable,
++}
++
++/// The actual local source, not the proposed destination.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum ImportReviewSource {
++    Archive { format: PackFormat, file: PathBuf },
++    Directory { game_directory: PathBuf },
++}
++
++/// Whether the inspected source can be submitted as-is.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum ImportReviewStatus {
++    Ready,
++    NeedsTarget,
++    UnverifiedSelectedFiles,
++    Unsupported { reason: String },
++}
++
++/// Counts of client destination files, not distinct resource-pack or world IDs.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct ResourceCounts {
++    pub resource_packs: usize,
++    pub shader_packs: usize,
++    pub configs: usize,
++    pub saves: usize,
++}
++
++/// SHA-256 of the uncompressed content bytes.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
++pub struct Sha256Digest(pub [u8; 32]);
++
++impl std::fmt::Display for Sha256Digest {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        for byte in self.0 {
++            write!(f, "{byte:02x}")?;
++        }
++        Ok(())
++    }
++}
++
++/// One effective permitted overlay file at its game-relative destination.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct OverlayFile {
++    pub path: String,
++    pub size: u64,
++    /// Unknown if reading this file would exceed the inspection budget.
++    pub sha256: ReviewFact<Sha256Digest>,
++}
++
++/// Source-declared client file selection key, never a guessed publication ID.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum ReviewDependencyId {
++    DigestPinnedDestination(String),
++    CurseForge { project_id: u64, file_id: u64 },
++}
++
++/// A dependency as declared; only optional entries can be toggled.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct ReviewDependency {
++    pub id: ReviewDependencyId,
++    pub required: bool,
++}
++
++/// Proof-backed identity of the pack itself, not any of its dependencies.
++#[non_exhaustive]
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum PublicationIdentity {
++    Unknown,
++}
++
++/// Snapshot of local source facts. Instance name, target choices and selected
++/// optional files belong to the editable draft, never to this snapshot.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct ImportReview {
++    pub source: ImportReviewSource,
++    pub name: String,
++    pub source_version: Option<String>,
++    pub minecraft_version: ReviewFact<String>,
++    /// `Known(None)` is proven Vanilla; `Unknown` is an unresolved loader.
++    pub loader: ReviewFact<Option<(LoaderKind, Option<String>)>>,
++    pub client_mods: ReviewFact<usize>,
++    pub resources: ReviewFact<ResourceCounts>,
++    /// A directory imported by reference reports `NotApplicable`.
++    pub overlays: ReviewFact<Vec<OverlayFile>>,
++    pub isolation: ReviewFact<GameDataEvidence>,
++    pub status: ImportReviewStatus,
++    pub dependencies: Vec<ReviewDependency>,
++    pub publication: PublicationIdentity,
++}

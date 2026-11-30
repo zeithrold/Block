@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "active_work_id": "add-game-native-parity",
+  "works": {
+    "add-game-native-parity": {
+      "work_id": "add-game-native-parity",
+      "active_plan": ".omo/plans/add-game-native-parity.md",
+      "plan_name": "add-game-native-parity",
+      "session_ids": ["senpi:01a21e4f-fbe5-739d-a762-d7ef1235a74e"],
+      "status": "paused",
+      "worktree_path": "/Users/zeithrold/Documents/Develop/Native/Block",
+      "checkout_mode": "existing-checkout-only",
+      "integration_base": "04e1477e3192c7d7ce0cbf850025284140461d0b",
+      "wave": 1,
+      "delivery": "direct"
+    },
+    "external-drop-window-routing": {
+      "work_id": "external-drop-window-routing",
+      "active_plan": ".omo/archive/external-drop-window-routing.md",
+      "plan_name": "external-drop-window-routing",
+      "session_ids": [],
+      "status": "cancelled",
+      "cancellation_reason": "Explicitly retired by user; do not select, resume, or treat as completed. Historical evidence and unmerged worktrees retained.",
+      "worktree_path": "/Users/zeithrold/Documents/Develop/Native/Block-wt/external-drop-window-routing-wave3",
+      "planned_worktree": "/Users/zeithrold/Documents/Develop/Native/Block-wt/external-drop-window-routing-wave3",
+      "wave": 3,
+      "delivery": "direct"
+    }
+  }
+}

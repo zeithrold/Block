@@ -1,0 +1,10 @@
+Row 2 reversible unlanding receipt
+Checkout: /Users/zeithrold/Documents/Develop/Native/Block
+Branch: main
+HEAD before reversal: 97f62126e1513c2399c0ab9224a63db456d20f25
+Index before reversal: empty
+Patch: .omo/evidence/add-game-native-parity/task-2-unlanded.patch
+Patch SHA-256: 5e47bd29a477ad67ee81065da081779e5d9a2854f0902862a10fbd7c0a5b8ad8
+Patch scope: Cargo.lock; crates/block-launcher/Cargo.toml; crates/block-launcher/src/game_import.rs and directory_review.rs plus directory_review/{inventory,tests}.rs; crates/block-launcher/src/library/pack_tests.rs; crates/block-launcher/src/modpack/{archive.rs,archive/tests.rs,curseforge.rs,descriptor.rs,mod.rs,mrpack.rs,plain.rs,prism.rs,review.rs}; crates/block-launcher/src/modpack/archive/{overlay_review.rs,paths.rs,tests/identity.rs}.
+Validation before reversal: GIT_MASTER=1 git apply --reverse --check .omo/evidence/add-game-native-parity/task-2-unlanded.patch passed against the checkout, including the new-file additions.
+No source file was changed while constructing or validating this evidence.

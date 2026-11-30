@@ -1,0 +1,8 @@
+surface=Windows AMD64 documented SSH / existing Cua Driver autostart status only
+endpoint_selector=WINDOWS_AMD64_SSH (endpoint not retained)
+deadline_seconds=18
+WINDOWS_AMD64_CONFIRMED
+CUA_DRIVER_EXE_NOT_RESOLVED_ON_SSH_PATH
+stderr_present=True
+ssh_exit=1
+local_exit=1

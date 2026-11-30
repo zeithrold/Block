@@ -1,0 +1,5 @@
+$ cua-driver call check_permissions '{"prompt":false}'
+Cua Driver daemon is not running on /Users/zeithrold/Library/Caches/cua-driver/cua-driver.sock.
+Start it first with: cua-driver serve --socket /Users/zeithrold/Library/Caches/cua-driver/cua-driver.sock
+exit=1
+Stop before capture: prerequisite Cua grants not established.

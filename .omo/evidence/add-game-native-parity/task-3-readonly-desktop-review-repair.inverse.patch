@@ -1,0 +1,228 @@
+--- a/crates/block-ui/locales/modpack.json
++++ b/crates/block-ui/locales/modpack.json
+@@ -2,7 +2,6 @@
+   "_version": 2,
+   "modpack.preview.list": {"en":"Versions in this archive","zh-Hans":"压缩包中的版本","ja":"アーカイブ内のバージョン"},
+   "modpack.preview.detail": {"en":"Version details","zh-Hans":"版本详情","ja":"バージョンの詳細"},
+-  "modpack.preview.open_detail": {"en":"View details for %{document}","zh-Hans":"查看 %{document} 的详情","ja":"%{document} の詳細を表示"},
+   "modpack.preview.note": {"en":"Preview only. Nothing will be installed or copied.","zh-Hans":"仅供预览，不会安装或复制任何内容。","ja":"プレビューのみです。インストールやコピーは行いません。"},
+   "modpack.preview.root": {"en":"Game root: %{root}","zh-Hans":"游戏根目录：%{root}","ja":"ゲームのルート：%{root}"},
+   "modpack.preview.shared": {"en":"Game data: shared game root","zh-Hans":"游戏数据：共享游戏根目录","ja":"ゲームデータ：共有ゲームルート"},
+--- a/crates/block-ui/src/games/modpack_import/preview.rs
++++ b/crates/block-ui/src/games/modpack_import/preview.rs
+@@ -5,7 +5,7 @@
+ use super::{Action, Block, ButtonVariant, CandidateKey, Context, ControlState, Language, ScrollHandle,
+     State, UiAction, Window, components, note, preview_copy};
+ use crate::navigation::WizardKey;
+-use gpui::{ParentElement as _, StatefulInteractiveElement as _, Styled as _, div};
++use gpui::{ParentElement as _, Styled as _, div};
+ use std::collections::BTreeSet;
+ 
+ #[cfg(test)]
+@@ -54,10 +54,6 @@
+ }
+ 
+ impl State {
+-    pub(crate) fn has_preview_list_parent(&self) -> bool {
+-        self.preview.as_ref().is_some_and(|p| p.detail.is_some() && p.opener.is_some())
+-    }
+-
+     pub(crate) fn wizard_key(&self) -> WizardKey {
+         self.preview.as_ref().map_or(WizardKey::Pack(self.phase), |p| {
+             WizardKey::PackPreview(p.request, p.detail.clone())
+@@ -105,25 +101,14 @@
+         state.scroll = ScrollHandle::new();
+         state.scroll.set_offset(p.list_offset);
+         let request = p.request;
+-        let generation = self.shell.focus_generation;
+-        self.focus.focus(window, cx);
+         let owner = cx.weak_entity();
+-        // Next-frame callbacks run before paint. Let the list mount the opener first.
+-        window.on_next_frame(move |window, _| {
+-            window.on_next_frame(move |window, cx| {
+-                let _ = owner.update(cx, |view, cx| {
+-                    if view.shell.focus_generation == generation
+-                        && !view.shell.surfaces.is_open()
+-                        && view.focus.is_focused(window)
+-                        && view.focus.contains(&focus, window)
+-                        && view.pack_wizard_active()
+-                        && view.shell.pack_import.preview_list(request).is_some_and(|p| {
+-                            p.opener.as_ref().is_some_and(|(k, bound)| k == &key && bound == &focus)
+-                        })
+-                    {
+-                        focus.focus(window, cx);
+-                    }
+-                });
++        window.on_next_frame(move |window, cx| {
++            let _ = owner.update(cx, |view, cx| {
++                if view.pack_wizard_active() && view.shell.pack_import.preview_list(request)
++                    .is_some_and(|p| p.opener.as_ref().is_some_and(|(k, _)| k == &key))
++                {
++                    focus.focus(window, cx);
++                }
+             });
+         });
+         self.motion_dirty = true;
+@@ -168,7 +153,7 @@
+                 format!("pack-detail-{id}-{}", key.document),
+                 tr!(language, "modpack.preview.detail"),
+                 Action::PreviewDetail(id, key.clone()), ButtonVariant::Outline, false, cx,
+-            ).aria_label(tr!(language, "modpack.preview.open_detail", document = &key.document));
++            );
+             if let Some((opener, focus)) = &p.opener && opener == key {
+                 detail = detail.track_focus(focus);
+             }
+--- a/crates/block-ui/src/games/modpack_import/preview_shortcut_tests.rs
++++ /dev/null
+@@ -1,129 +0,0 @@
+-use super::*;
+-use crate::{first_run, shell::Drawer};
+-use gpui::{Entity, VisualTestContext};
+-use gpui_base::test_support::{ElementSnapshot, find};
+-
+-fn node(cx: &mut VisualTestContext, id: &str) -> anyhow::Result<ElementSnapshot> {
+-    cx.update(|window, _| find(window, &[], &gpui::ElementId::Name(id.to_owned().into())))
+-        .with_context(|| format!("missing mounted control {id}"))
+-}
+-
+-fn settle_return(cx: &mut VisualTestContext) {
+-    for _ in 0..2 {
+-        cx.update(|window, cx| window.simulate_next_frame(cx));
+-        cx.run_until_parked();
+-    }
+-}
+-
+-fn press(cx: &mut VisualTestContext, selector: &'static str) -> anyhow::Result<()> {
+-    let bounds = crate::test_support::control_bounds(cx, selector)
+-        .with_context(|| format!("missing {selector}"))?;
+-    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+-    cx.run_until_parked();
+-    Ok(())
+-}
+-
+-fn reveal(view: &Entity<Block>, cx: &mut VisualTestContext, id: &str) -> anyhow::Result<()> {
+-    let rect = node(cx, id)?.bounds();
+-    view.update(cx, |v, cx| {
+-        let scroll = &v.shell.pack_import.scroll;
+-        let y = scroll.offset().y + scroll.bounds().center().y - rect.center().y;
+-        scroll.set_offset(gpui::point(gpui::px(0.), y.clamp(-scroll.max_offset().y, gpui::px(0.))));
+-        cx.notify();
+-    });
+-    cx.run_until_parked();
+-    let center = node(cx, id)?.bounds().center();
+-    assert!(view.read_with(cx, |v, _| v.shell.pack_import.scroll.bounds().contains(&center)));
+-    cx.simulate_click(center, gpui::Modifiers::none());
+-    cx.run_until_parked();
+-    Ok(())
+-}
+-
+-#[gpui::test]
+-fn shortcut_step_back_restores_named_opener_unless_focus_moved(cx: &mut gpui::TestAppContext) {
+-    for setup in [true, false] {
+-        let result = (|| -> anyhow::Result<()> {
+-            let temp = tempfile::tempdir()?;
+-            let archive = temp.path().join("Garden.zip");
+-            let fixture = include_str!("preview-fixtures.hex").lines().next().context("four-row fixture")?;
+-            let bytes = fixture.as_bytes().as_chunks::<2>().0.iter()
+-                .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
+-                .collect::<anyhow::Result<Vec<_>>>()?;
+-            std::fs::write(&archive, bytes)?;
+-            let (engine, mut receiver) = crate::Engine::with_root(temp.path().join("library"))?;
+-            let (view, cx) = crate::test_support::window(cx, |window, cx| {
+-                let mut v = crate::tests::test_view(window, cx);
+-                v.preferences.reduce_motion = true;
+-                if setup {
+-                    v.preferences.onboarding_complete = false;
+-                    v.saved_preferences.onboarding_complete = false;
+-                    v.snapshot = crate::test_support::ready_snapshot();
+-                    v.begin_first_run(cx);
+-                }
+-                v.engine = Some(engine);
+-                v
+-            });
+-            cx.simulate_resize(gpui::size(gpui::px(1152.), gpui::px(1000.)));
+-            if setup {
+-                view.update_in(cx, |v, w, cx| v.handle(UiAction::FirstRun(first_run::Action::Game), w, cx));
+-                press(cx, "setup-import-pack")?;
+-            } else {
+-                press(cx, "create-instance")?;
+-                press(cx, "wizard-copy-games")?;
+-                assert!(view.read_with(cx, |v, _| v.shell.drawer() == Some(Drawer::ImportGames)));
+-                view.update_in(cx, |v, w, cx| v.handle(UiAction::PackImport(Action::Open), w, cx));
+-            }
+-            assert!(cx.did_prompt_for_paths());
+-            cx.simulate_path_prompt_response(move |_| Some(vec![archive]));
+-            cx.run_until_parked();
+-            let id = view.read_with(cx, |v, _| v.shell.pack_import.request).context("inspection")?;
+-            receive_inspection(&view, cx, &mut receiver)?;
+-            cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(720.)));
+-            cx.run_until_parked();
+-            let row = |control, ver| format!("pack-{control}-{id}-versions/{ver}/{ver}.json");
+-            reveal(&view, cx, &row("check", "1.20.1"))?;
+-            for ver in ["a", "b", "lost"] {
+-                assert_eq!(node(cx, &row("detail", ver))?.label(),
+-                    Some(format!("View details for versions/{ver}/{ver}.json").as_str()));
+-            }
+-            for (ver, back) in [("b", "wizard-back"), ("lost", "task-back")] {
+-                let opener = row("detail", ver);
+-                reveal(&view, cx, &opener)?;
+-                let (key, offset) = view.read_with(cx, |v, _| {
+-                    let p = v.shell.pack_import.preview.as_ref()?;
+-                    Some((p.detail.clone()?, p.list_offset))
+-                }).context("clicked detail did not open")?;
+-                assert_eq!(key.document, format!("versions/{ver}/{ver}.json"));
+-                assert!(offset.y < gpui::px(0.));
+-                press(cx, back)?;
+-                settle_return(cx);
+-                assert_eq!(node(cx, &opener)?.focused(), Some(true), "{ver} after {back}");
+-                assert_eq!(view.read_with(cx, |v, _| v.shell.pack_import.scroll.offset()), offset);
+-                for (name, selected) in [("1.20.1", false), ("a", true), ("b", true), ("lost", false)] {
+-                    assert_eq!(node(cx, &row("check", name))?.checked(), Some(selected));
+-                }
+-            }
+-            reveal(&view, cx, &row("detail", "lost"))?;
+-            view.update_in(cx, |v, w, cx| {
+-                v.handle(UiAction::WizardBack, w, cx);
+-                v.handle(UiAction::Drawer(Some(Drawer::Language)), w, cx);
+-            });
+-            settle_return(cx);
+-            assert!(view.update_in(cx, |v, w, cx| {
+-                v.shell.drawer() == Some(Drawer::Language)
+-                    && v.shell.surfaces.top().is_some_and(|layer| {
+-                        w.focused(cx).is_some_and(|f| layer.focus == f || layer.focus.contains(&f, w))
+-                    })
+-            }), "later language drawer lost focus");
+-            press(cx, "drawer-close")?;
+-            press(cx, "wizard-back")?;
+-            if setup {
+-                assert!(view.read_with(cx, |v, _| v.page_spec().setup_game_choice()));
+-            } else {
+-                assert!(view.read_with(cx, |v, _| v.shell.drawer() == Some(Drawer::ImportGames)));
+-            }
+-            Ok(())
+-        })();
+-        assert!(result.is_ok(), "setup={setup}: {result:?}");
+-    }
+-}
+--- a/crates/block-ui/src/games/modpack_import/preview_tests.rs
++++ b/crates/block-ui/src/games/modpack_import/preview_tests.rs
+@@ -1,9 +1,6 @@
+ use super::*;
+ use super::super::{Phase, tests::receive_inspection};
+ use anyhow::Context as _;
+-
+-#[path = "preview_shortcut_tests.rs"]
+-mod shortcuts;
+ 
+ #[gpui::test]
+ fn abandoned_inspection_cannot_settle_the_replacement(cx: &mut gpui::TestAppContext) {
+--- a/crates/block-ui/src/navigation/actions.rs
++++ b/crates/block-ui/src/navigation/actions.rs
+@@ -182,7 +182,6 @@
+             UiAction::NavigationBack | UiAction::WizardBack
+                 if self.pack_wizard_active()
+                     && self.game_wizard_has_step_back()
+-                    && !self.shell.pack_import.has_preview_list_parent()
+                     && (self.pack_shortcut_preserves_current_draft()
+                         || self.pack_has_return_context()) =>
+             {

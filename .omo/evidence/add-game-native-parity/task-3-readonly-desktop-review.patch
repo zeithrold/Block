@@ -1,0 +1,886 @@
+--- a/crates/block-ui/locales/modpack.json
++++ b/crates/block-ui/locales/modpack.json
+@@ -1,5 +1,41 @@
+ {
+   "_version": 2,
++  "modpack.preview.list": {"en":"Versions in this archive","zh-Hans":"压缩包中的版本","ja":"アーカイブ内のバージョン"},
++  "modpack.preview.detail": {"en":"Version details","zh-Hans":"版本详情","ja":"バージョンの詳細"},
++  "modpack.preview.note": {"en":"Preview only. Nothing will be installed or copied.","zh-Hans":"仅供预览，不会安装或复制任何内容。","ja":"プレビューのみです。インストールやコピーは行いません。"},
++  "modpack.preview.root": {"en":"Game root: %{root}","zh-Hans":"游戏根目录：%{root}","ja":"ゲームのルート：%{root}"},
++  "modpack.preview.shared": {"en":"Game data: shared game root","zh-Hans":"游戏数据：共享游戏根目录","ja":"ゲームデータ：共有ゲームルート"},
++  "modpack.preview.private": {"en":"Game data: version directory","zh-Hans":"游戏数据：版本目录","ja":"ゲームデータ：バージョン別フォルダー"},
++  "modpack.preview.private_minecraft": {"en":"Game data: .minecraft inside the version directory","zh-Hans":"游戏数据：版本目录内的 .minecraft","ja":"ゲームデータ：バージョン別フォルダー内の .minecraft"},
++  "modpack.preview.count": {"en":"Available: %{available} · Selected: %{selected}","zh-Hans":"可选：%{available} · 已选：%{selected}","ja":"選択可能：%{available} 件・選択中：%{selected} 件"},
++  "modpack.preview.estimate": {"en":"Estimated copy size: %{bytes} bytes · %{entries} entries","zh-Hans":"预计复制量：%{bytes} 字节，%{entries} 个条目","ja":"推定コピー量：%{bytes} バイト、%{entries} 項目"},
++  "modpack.preview.limit": {"en":"Over the copy limit: %{bytes} bytes / %{entries} entries. Limit: %{max_bytes} bytes / %{max_entries} entries.","zh-Hans":"超出复制上限：%{bytes} 字节、%{entries} 个条目。上限为 %{max_bytes} 字节、%{max_entries} 个条目。","ja":"コピー上限超過：%{bytes} バイト、%{entries} 項目。上限は %{max_bytes} バイト、%{max_entries} 項目です。"},
++  "modpack.preview.empty": {"en":"No versions selected for the estimate.","zh-Hans":"未选择用于估算的版本。","ja":"見積もるバージョンが選択されていません。"},
++  "modpack.preview.overflow": {"en":"The selection is too large to estimate.","zh-Hans":"选择的内容过多，无法估算。","ja":"選択した内容が多すぎて見積もれません。"},
++  "modpack.preview.unavailable": {"en":"Unavailable for selection","zh-Hans":"不可选择","ja":"選択できません"},
++  "modpack.preview.unresolved": {"en":"Minecraft %{minecraft}: the mod loader could not be determined. Targets cannot be edited in this preview.","zh-Hans":"Minecraft %{minecraft}：无法确定模组加载器。预览中不能更改运行目标。","ja":"Minecraft %{minecraft}：Mod ローダーを特定できません。このプレビューでは変更できません。"},
++  "modpack.preview.target": {"en":"Minecraft %{minecraft} · %{loader}","zh-Hans":"Minecraft %{minecraft} · %{loader}","ja":"Minecraft %{minecraft}・%{loader}"},
++  "modpack.preview.reused_key": {"en":"A reused profile key identifies conflicting game data.","zh-Hans":"重复使用的配置键指向冲突的游戏数据。","ja":"重複するプロファイルキーが異なるゲームデータを示しています。"},
++  "modpack.preview.private_claim": {"en":"Another profile claims this version’s private data.","zh-Hans":"另一个配置声明使用此版本的专用数据。","ja":"別のプロファイルがこのバージョン専用のデータを指定しています。"},
++  "modpack.preview.disagreement": {"en":"Profiles disagree about this version’s game directory.","zh-Hans":"多个配置为此版本指定了不同的游戏目录。","ja":"プロファイル間でこのバージョンのゲームフォルダー指定が一致しません。"},
++  "modpack.preview.unsupported_directory": {"en":"The specified game directory is not supported.","zh-Hans":"不支持指定的游戏目录。","ja":"指定されたゲームフォルダーには対応していません。"},
++  "modpack.preview.directory_absent": {"en":"The specified game directory is absent from the archive.","zh-Hans":"压缩包中没有指定的游戏目录。","ja":"指定されたゲームフォルダーがアーカイブにありません。"},
++  "modpack.preview.competing": {"en":"Local game data has no unambiguous source.","zh-Hans":"无法唯一确定本地游戏数据的来源。","ja":"ローカルのゲームデータの参照元を特定できません。"},
++  "modpack.preview.missing": {"en":"Version “%{version}” is missing.","zh-Hans":"缺少版本“%{version}”。","ja":"バージョン「%{version}」が見つかりません。"},
++  "modpack.preview.unreadable": {"en":"Version “%{version}” could not be read.","zh-Hans":"无法读取版本“%{version}”。","ja":"バージョン「%{version}」を読み取れません。"},
++  "modpack.preview.alias": {"en":"The document for “%{version}” uses a path alias.","zh-Hans":"“%{version}”的版本文档使用了路径别名。","ja":"「%{version}」の文書パスに別名が含まれています。"},
++  "modpack.preview.not_file": {"en":"The document for “%{version}” is not a regular file.","zh-Hans":"“%{version}”的版本文档不是常规文件。","ja":"「%{version}」の文書は通常のファイルではありません。"},
++  "modpack.preview.invalid_id": {"en":"“%{version}” is not a safe version ID.","zh-Hans":"“%{version}”不是安全的版本标识。","ja":"「%{version}」は安全なバージョン ID ではありません。"},
++  "modpack.preview.mismatched_id": {"en":"The version ID in the document does not match “%{version}”.","zh-Hans":"文档中的版本标识与“%{version}”不一致。","ja":"文書内のバージョン ID が「%{version}」と一致しません。"},
++  "modpack.preview.invalid_document": {"en":"The version document for “%{version}” is invalid.","zh-Hans":"“%{version}”的版本文档无效。","ja":"「%{version}」のバージョン文書が無効です。"},
++  "modpack.preview.invalid_parent": {"en":"“%{version}” specifies an invalid parent version.","zh-Hans":"“%{version}”指定的父版本无效。","ja":"「%{version}」の親バージョン指定が無効です。"},
++  "modpack.preview.unsupported_format": {"en":"The launcher format for “%{version}” is not supported.","zh-Hans":"不支持“%{version}”的启动器格式。","ja":"「%{version}」のランチャー形式には対応していません。"},
++  "modpack.preview.cycle": {"en":"Version inheritance loops at “%{version}”.","zh-Hans":"版本继承在“%{version}”处出现循环。","ja":"「%{version}」でバージョン継承が循環しています。"},
++  "modpack.preview.depth": {"en":"Too many inherited versions at “%{version}”.","zh-Hans":"在“%{version}”处继承层数过多。","ja":"「%{version}」で継承の階層が上限を超えています。"},
++  "modpack.preview.document_size": {"en":"The document for “%{version}” is too large.","zh-Hans":"“%{version}”的版本文档过大。","ja":"「%{version}」の文書が大きすぎます。"},
++  "modpack.preview.chain_size": {"en":"The inherited documents exceed the size limit at “%{version}”.","zh-Hans":"继承的文档在“%{version}”处超出大小上限。","ja":"「%{version}」で継承文書の合計サイズが上限を超えています。"},
++  "modpack.preview.changed": {"en":"The document for “%{version}” changed during inspection.","zh-Hans":"“%{version}”的版本文档在检查时发生了变化。","ja":"確認中に「%{version}」の文書が変更されました。"},
++  "modpack.preview.missing_review": {"en":"No inspection record is available for “%{version}”.","zh-Hans":"没有“%{version}”的检查记录。","ja":"「%{version}」の確認記録がありません。"},
+   "modpack.header.choose.title": {"en": "Import a modpack", "zh-Hans": "导入整合包", "ja": "Mod パックをインポート"},
+   "modpack.header.choose.description": {"en": "Choose a local modpack archive. Block lists what it would install before anything is written.", "zh-Hans": "选择本地整合包文件。Block 会先列出将要安装的内容，然后才写入任何内容。", "ja": "ローカルの Mod パックを選択してください。Block は書き込み前にインストール内容を一覧表示します。"},
+   "modpack.header.inspecting.title": {"en": "Import a modpack", "zh-Hans": "导入整合包", "ja": "Mod パックをインポート"},
+--- a/crates/block-ui/src/games/game_wizard.rs
++++ b/crates/block-ui/src/games/game_wizard.rs
+@@ -2038,6 +2038,7 @@
+             match self.shell.pack_import.phase {
+                 modpack_import::Phase::Choose
+                 | modpack_import::Phase::Inspecting
++                | modpack_import::Phase::Preview
+                 | modpack_import::Phase::Review => 1,
+                 modpack_import::Phase::Blocked
+                     if self.shell.pack_import.operation_id.is_none()
+--- /dev/null
++++ b/crates/block-ui/src/games/modpack_import/preview-fixtures.hex
+@@ -0,0 +1,6 @@
++504b0304140000000800000021004dd8737a390000003c0000002000000047616d652f76657273696f6e732f312e32302e312f312e32302e312e6a736f6eab56ca4c51b25232d43332d03354d251ca4dcccc73ce492c2e060ae6a596e8e566e6a5261725a695e825e764a6e60105800af47c8184522d00504b030414000000080000002100249b837823000000220000001600000047616d652f76657273696f6e732f612f612e6a736f6eab56ca4c51b2524a54d251cacccb482dca2c29762bcacf050a19ea1919e8192ad50200504b030414000000080000002100e7b617cb23000000220000001600000047616d652f76657273696f6e732f622f622e6a736f6eab56ca4c51b2524a52d251cacccb482dca2c29762bcacf050a19ea1919e8192ad50200504b0304140000000800000021008801331126000000250000001c00000047616d652f76657273696f6e732f6c6f73742f6c6f73742e6a736f6eab56ca4c51b252cac92f2e51d251cacccb482dca2c29762bcacf058a262615a7e69528d50200504b0304140000000000000021008c312b2304000000040000001000000047616d652f6f7074696f6e732e74787467616d65504b01021403140000000800000021004dd8737a390000003c00000020000000000000000000000080010000000047616d652f76657273696f6e732f312e32302e312f312e32302e312e6a736f6e504b0102140314000000080000002100249b8378230000002200000016000000000000000000000080017700000047616d652f76657273696f6e732f612f612e6a736f6e504b0102140314000000080000002100e7b617cb23000000220000001600000000000000000000008001ce00000047616d652f76657273696f6e732f622f622e6a736f6e504b01021403140000000800000021008801331126000000250000001c000000000000000000000080012501000047616d652f76657273696f6e732f6c6f73742f6c6f73742e6a736f6e504b01021403140000000000000021008c312b23040000000400000010000000000000000000000080018501000047616d652f6f7074696f6e732e747874504b050600000000050005005e010000b70100000000
++504b0304140000000800000021008801331126000000250000001c00000047616d652f76657273696f6e732f6c6f73742f6c6f73742e6a736f6eab56ca4c51b252cac92f2e51d251cacccb482dca2c29762bcacf058a262615a7e69528d50200504b0304140000000000000021008c312b2304000000040000001000000047616d652f6f7074696f6e732e74787467616d65504b01021403140000000800000021008801331126000000250000001c000000000000000000000080010000000047616d652f76657273696f6e732f6c6f73742f6c6f73742e6a736f6e504b01021403140000000000000021008c312b23040000000400000010000000000000000000000080016000000047616d652f6f7074696f6e732e747874504b0506000000000200020088000000920000000000
++504b0304140000000800000021004dd8737a390000003c0000002000000047616d652f76657273696f6e732f312e32302e312f312e32302e312e6a736f6eab56ca4c51b25232d43332d03354d251ca4dcccc73ce492c2e060ae6a596e8e566e6a5261725a695e825e764a6e60105800af47c8184522d00504b0304140000000800000021008c312b2306000000040000001000000047616d652f6f7074696f6e732e7478744b4fcc4d0500504b01021403140000000800000021004dd8737a390000003c00000020000000000000000000000080010000000047616d652f76657273696f6e732f312e32302e312f312e32302e312e6a736f6e504b01021403140000000800000021008c312b23060000000400000010000000000000000000000080017700000047616d652f6f7074696f6e732e747874504b050600000000020002008c000000ab0000000000
++504b0304140000000800000021004dd8737a390000003c0000002000000047616d652f76657273696f6e732f312e32302e312f312e32302e312e6a736f6eab56ca4c51b25232d43332d03354d251ca4dcccc73ce492c2e060ae6a596e8e566e6a5261725a695e825e764a6e60105800af47c8184522d00504b0304140000000800000021008c312b2306000000040000001000000047616d652f6f7074696f6e732e7478744b4fcc4d0500504b030414000000080000002100ee40e50509000000070000001500000047616d652f6d6f64732f666978747572652e6a61724bcbac28292d4a0500504b01021403140000000800000021004dd8737a390000003c00000020000000000000000000000080010000000047616d652f76657273696f6e732f312e32302e312f312e32302e312e6a736f6e504b01021403140000000800000021008c312b23060000000400000010000000000000000000000080017700000047616d652f6f7074696f6e732e747874504b0102140314000000080000002100ee40e50509000000070000001500000000000000000000008001ab00000047616d652f6d6f64732f666978747572652e6a6172504b05060000000003000300cf000000e70000000000
++504b0304140000000800000021004dd8737a390000003c0000002000000047616d652f76657273696f6e732f312e32302e312f312e32302e312e6a736f6eab56ca4c51b25232d43332d03354d251ca4dcccc73ce492c2e060ae6a596e8e566e6a5261725a695e825e764a6e60105800af47c8184522d00504b0304140000000800000021008801331126000000250000001c00000047616d652f76657273696f6e732f6c6f73742f6c6f73742e6a736f6eab56ca4c51b252cac92f2e51d251cacccb482dca2c29762bcacf058a262615a7e69528d50200504b0304140000000800000021008c312b2306000000040000001000000047616d652f6f7074696f6e732e7478744b4fcc4d0500504b01021403140000000800000021004dd8737a390000003c00000020000000000000000000000080010000000047616d652f76657273696f6e732f312e32302e312f312e32302e312e6a736f6e504b01021403140000000800000021008801331126000000250000001c000000000000000000000080017700000047616d652f76657273696f6e732f6c6f73742f6c6f73742e6a736f6e504b01021403140000000800000021008c312b2306000000040000001000000000000000000000008001d700000047616d652f6f7074696f6e732e747874504b05060000000003000300d60000000b0100000000
++504b0304140000000800000021008bf9bc7722000000220000001600000047616d652f76657273696f6e732f612f612e6a736f6eab56ca4c51b2524a54d251cacccb482dca2c29762bcacf05092515a7e69528d50200504b0304140000000800000021008801331126000000250000001c00000047616d652f76657273696f6e732f6c6f73742f6c6f73742e6a736f6eab56ca4c51b252cac92f2e51d251cacccb482dca2c29762bcacf058a262615a7e69528d50200504b0304140000000800000021008c312b2306000000040000001000000047616d652f6f7074696f6e732e7478744b4fcc4d0500504b01021403140000000800000021008bf9bc77220000002200000016000000000000000000000080010000000047616d652f76657273696f6e732f612f612e6a736f6e504b01021403140000000800000021008801331126000000250000001c000000000000000000000080015600000047616d652f76657273696f6e732f6c6f73742f6c6f73742e6a736f6e504b01021403140000000800000021008c312b2306000000040000001000000000000000000000008001b600000047616d652f6f7074696f6e732e747874504b05060000000003000300cc000000ea0000000000
+--- /dev/null
++++ b/crates/block-ui/src/games/modpack_import/preview.rs
+@@ -0,0 +1,175 @@
++use std::sync::Arc;
++
++use block_launcher::modpack::{CandidateTarget, batch::{self, Plans}};
++
++use super::{Action, Block, ButtonVariant, CandidateKey, Context, ControlState, Language, ScrollHandle,
++    State, UiAction, Window, components, note, preview_copy};
++use crate::navigation::WizardKey;
++use gpui::{ParentElement as _, Styled as _, div};
++use std::collections::BTreeSet;
++
++#[cfg(test)]
++#[path = "preview_tests.rs"]
++mod tests;
++
++#[derive(Debug)]
++pub(super) struct Preview {
++    request: uuid::Uuid,
++    plans: Arc<Plans>,
++    selected: BTreeSet<CandidateKey>,
++    pub(super) detail: Option<CandidateKey>,
++    list_offset: gpui::Point<gpui::Pixels>,
++    opener: Option<(CandidateKey, gpui::FocusHandle)>,
++}
++
++fn eligible(row: &Result<batch::Plan, batch::Block>) -> bool {
++    row.as_ref().is_ok_and(|plan| {
++        matches!(plan.target, CandidateTarget::Ready { .. }) && plan.output.is_ok()
++    })
++}
++
++impl Preview {
++    pub(super) fn new(request: uuid::Uuid, plans: Plans) -> Self {
++        let rows = plans.rows();
++        Self {
++            request,
++            detail: (rows.len() == 1).then(|| rows.keys().next().cloned()).flatten(),
++            selected: rows.iter().filter(|(_, row)| eligible(row)).map(|(key, _)| key.clone()).collect(),
++            plans: Arc::new(plans),
++            list_offset: gpui::point(gpui::px(0.), gpui::px(0.)),
++            opener: None,
++        }
++    }
++
++    pub(super) fn snapshot(&self) -> Self {
++        Self {
++            request: self.request,
++            plans: self.plans.clone(),
++            selected: self.selected.clone(),
++            detail: self.detail.clone(),
++            list_offset: self.list_offset,
++            opener: None,
++        }
++    }
++}
++
++impl State {
++    pub(crate) fn wizard_key(&self) -> WizardKey {
++        self.preview.as_ref().map_or(WizardKey::Pack(self.phase), |p| {
++            WizardKey::PackPreview(p.request, p.detail.clone())
++        })
++    }
++
++    fn preview_list(&mut self, request: uuid::Uuid) -> Option<&mut Preview> {
++        self.preview.as_mut().filter(|p| {
++            self.request.is_none() && p.request == request && p.detail.is_none()
++        })
++    }
++}
++
++impl Block {
++    pub(super) fn toggle_pack_preview(&mut self, id: uuid::Uuid, key: &CandidateKey) {
++        if let Some(p) = self.shell.pack_import.preview_list(id)
++            && p.plans.rows().get(key).is_some_and(eligible)
++            && !p.selected.remove(key)
++        {
++            p.selected.insert(key.clone());
++        }
++    }
++
++    pub(super) fn open_pack_preview_detail(&mut self, id: uuid::Uuid, key: CandidateKey, cx: &Context<'_, Self>) {
++        let state = &mut self.shell.pack_import;
++        let offset = state.scroll.offset();
++        if let Some(p) = state.preview_list(id)
++            && p.plans.rows().contains_key(&key)
++        {
++            p.list_offset = offset;
++            p.opener = Some((key.clone(), cx.focus_handle()));
++            p.detail = Some(key);
++            state.scroll = ScrollHandle::new();
++            self.motion_dirty = true;
++        }
++    }
++
++    pub(crate) fn back_pack_preview_detail(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
++        let state = &mut self.shell.pack_import;
++        let Some(p) = state.preview.as_mut() else { return false };
++        let Some((key, focus)) = p.opener.clone() else { return false };
++        if p.detail.as_ref() != Some(&key) { return false }
++        p.detail = None;
++        state.request = None;
++        state.scroll = ScrollHandle::new();
++        state.scroll.set_offset(p.list_offset);
++        let request = p.request;
++        let owner = cx.weak_entity();
++        window.on_next_frame(move |window, cx| {
++            let _ = owner.update(cx, |view, cx| {
++                if view.pack_wizard_active() && view.shell.pack_import.preview_list(request)
++                    .is_some_and(|p| p.opener.as_ref().is_some_and(|(k, _)| k == &key))
++                {
++                    focus.focus(window, cx);
++                }
++            });
++        });
++        self.motion_dirty = true;
++        cx.notify();
++        true
++    }
++
++    pub(super) fn pack_preview_body(&self, state: &State, language: Language, cx: &Context<'_, Self>) -> gpui::Div {
++        let mut body = div().flex().flex_col().w_full().min_w_0().gap_3();
++        let Some(p) = &state.preview else { return body };
++        if let Some(path) = &state.source {
++            body = body.child(note(path.display().to_string()));
++        }
++        body = body.children(self.modpack_error(state, language));
++        if let Some(key) = &p.detail {
++            if let Some(row) = p.plans.rows().get(key) {
++                body = body.child(note(key.document.clone()));
++                if !key.root.is_empty() {
++                    body = body.child(note(tr!(language, "modpack.preview.root", root = &key.root)));
++                }
++                body = body.child(note(preview_copy::status(row, language)));
++                if let Ok(plan) = row {
++                    body = body.child(note(tr!(language, match plan.source {
++                        batch::GameSource::SharedRoot => "modpack.preview.shared",
++                        batch::GameSource::VersionDirectory => "modpack.preview.private",
++                        batch::GameSource::VersionMinecraftDirectory => "modpack.preview.private_minecraft",
++                    }))).child(note(preview_copy::item_output(plan, language)));
++                }
++                if !eligible(row) {
++                    body = body.child(note(tr!(language, "modpack.preview.unavailable")));
++                }
++            }
++            return body;
++        }
++        let available = p.plans.rows().values().filter(|row| eligible(row)).count();
++        body = body.child(note(tr!(language, "modpack.preview.count", available = available, selected = p.selected.len())))
++            .child(note(preview_copy::selection_output(p.plans.selected_output(&p.selected.iter().collect()), language)));
++        for (key, row) in p.plans.rows() {
++            let id = p.request;
++            let toggle = key.clone();
++            let mut detail = self.modpack_action_button(
++                format!("pack-detail-{id}-{}", key.document),
++                tr!(language, "modpack.preview.detail"),
++                Action::PreviewDetail(id, key.clone()), ButtonVariant::Outline, false, cx,
++            );
++            if let Some((opener, focus)) = &p.opener && opener == key {
++                detail = detail.track_focus(focus);
++            }
++            body = body.child(div().min_w_0().flex().flex_col().gap_1()
++                .child(components::checkbox(
++                    format!("pack-check-{id}-{}", key.document), key.document.clone(), p.selected.contains(key), self.palette,
++                    ControlState { disabled: !eligible(row), ..ControlState::default() },
++                    cx.listener(move |view, (): &(), window, cx| {
++                        view.handle(UiAction::PackImport(Action::TogglePreview(id, toggle.clone())), window, cx);
++                    }),
++                ))
++                .child(note(preview_copy::status(row, language)))
++                .children(row.as_ref().ok().filter(|plan| plan.output.is_err())
++                    .map(|plan| note(preview_copy::item_output(plan, language))))
++                .child(detail));
++        }
++        body
++    }
++}
+--- /dev/null
++++ b/crates/block-ui/src/games/modpack_import/preview_copy.rs
+@@ -0,0 +1,79 @@
++use block_launcher::{
++    game_import::{ChainError, ChainReason},
++    modpack::{CandidateTarget, batch::{BatchBudgetError, Block, OverBudget, Plan, ProjectedOutput, SelectionError}},
++};
++
++use super::{Language, loader_name};
++
++fn chain(error: &ChainError, language: Language) -> String {
++    tr!(language, match error.reason {
++        ChainReason::Missing => "modpack.preview.missing",
++        ChainReason::Unreadable => "modpack.preview.unreadable",
++        ChainReason::Alias => "modpack.preview.alias",
++        ChainReason::NotFile => "modpack.preview.not_file",
++        ChainReason::InvalidId => "modpack.preview.invalid_id",
++        ChainReason::MismatchedId => "modpack.preview.mismatched_id",
++        ChainReason::InvalidDocument => "modpack.preview.invalid_document",
++        ChainReason::InvalidParent => "modpack.preview.invalid_parent",
++        ChainReason::UnsupportedFormat => "modpack.preview.unsupported_format",
++        ChainReason::Cycle => "modpack.preview.cycle",
++        ChainReason::Depth => "modpack.preview.depth",
++        ChainReason::DocumentSize => "modpack.preview.document_size",
++        ChainReason::ChainSize => "modpack.preview.chain_size",
++        ChainReason::Changed => "modpack.preview.changed",
++        ChainReason::MissingReview => "modpack.preview.missing_review",
++    }, version = &error.version)
++}
++
++pub(super) fn status(row: &Result<Plan, Block>, language: Language) -> String {
++    match row {
++        Err(reason) => tr!(language, match reason {
++            Block::ReusedKey => "modpack.preview.reused_key",
++            Block::PrivateClaim => "modpack.preview.private_claim",
++            Block::Disagreement => "modpack.preview.disagreement",
++            Block::UnsupportedDirectory => "modpack.preview.unsupported_directory",
++            Block::DirectoryAbsent => "modpack.preview.directory_absent",
++            Block::CompetingLocalData => "modpack.preview.competing",
++            Block::CandidateBlocked(error) => return chain(error, language),
++        }),
++        Ok(plan) => match &plan.target {
++            CandidateTarget::Blocked(error) => chain(error, language),
++            CandidateTarget::NeedsTarget { minecraft } => {
++                tr!(language, "modpack.preview.unresolved", minecraft = minecraft)
++            }
++            CandidateTarget::Ready { minecraft, loader } => {
++                let pin = loader.as_ref().map_or_else(
++                    || loader_name(&block_launcher::catalog::LoaderKind::Vanilla, language),
++                    |(kind, build)| tr!(language, "modpack.review.loader", loader = loader_name(kind, language), version = build),
++                );
++                tr!(language, "modpack.preview.target", minecraft = minecraft, loader = pin)
++            }
++        },
++    }
++}
++
++fn estimate(output: ProjectedOutput, language: Language) -> String {
++    tr!(language, "modpack.preview.estimate", bytes = output.bytes.0, entries = output.entries.0)
++}
++
++fn limit(excess: OverBudget, language: Language) -> String {
++    tr!(language, "modpack.preview.limit", bytes = excess.measured.bytes.0, entries = excess.measured.entries.0,
++        max_bytes = excess.allowed.bytes.0, max_entries = excess.allowed.entries.0)
++}
++
++pub(super) fn item_output(plan: &Plan, language: Language) -> String {
++    match plan.output {
++        Ok(item) => estimate(item.totals(), language),
++        Err(excess) => limit(excess, language),
++    }
++}
++
++pub(super) fn selection_output(result: Result<ProjectedOutput, SelectionError>, language: Language) -> String {
++    match result {
++        Ok(output) => estimate(output, language),
++        Err(SelectionError::Empty) => tr!(language, "modpack.preview.empty"),
++        Err(SelectionError::Unavailable) => tr!(language, "modpack.preview.unavailable"),
++        Err(SelectionError::Item(excess) | SelectionError::Batch(BatchBudgetError::Limit(excess))) => limit(excess, language),
++        Err(SelectionError::Batch(BatchBudgetError::Overflow)) => tr!(language, "modpack.preview.overflow"),
++    }
++}
+--- /dev/null
++++ b/crates/block-ui/src/games/modpack_import/preview_tests.rs
+@@ -0,0 +1,172 @@
++use super::*;
++use super::super::{Phase, tests::receive_inspection};
++use anyhow::Context as _;
++
++#[gpui::test]
++fn abandoned_inspection_cannot_settle_the_replacement(cx: &mut gpui::TestAppContext) {
++    use super::super::PackReview;
++    use block_launcher::modpack::{PackSelection, inspect};
++
++    let result = (|| -> anyhow::Result<()> {
++        let root = tempfile::tempdir()?;
++        let path = root.path().join("ordinary.mrpack");
++        crate::test_support::write_modpack(&path)?;
++        let pack = inspect(&path)?;
++        let (view, cx) = crate::test_support::window(cx, |window, cx| {
++            let mut view = crate::tests::test_view(window, cx);
++            view.start_pack_wizard(cx);
++            view
++        });
++        view.update(cx, |v, cx| {
++            for exit in [UiAction::WizardBack, UiAction::PackImport(Action::Stop)] {
++                let old = uuid::Uuid::new_v4();
++                let s = &mut v.shell.pack_import;
++                s.begin_inspection();
++                s.request = Some(old);
++                let token = s.cancel.clone();
++                match exit {
++                    UiAction::WizardBack => assert!(v.suspend_pack_import()),
++                    _ => v.stop_pack_import(),
++                }
++                assert!(token.is_cancelled());
++                let new = uuid::Uuid::new_v4();
++                v.shell.pack_import.begin_inspection();
++                v.shell.pack_import.request = Some(new);
++                let current = v.shell.pack_import.cancel.clone();
++                v.receive_pack_inspected(old, path.clone(),
++                    Ok(PackReview::Ordinary(Box::new(pack.clone()), PackSelection::default())), cx);
++                v.receive_pack_inspected(old, path.clone(), Err("late".into()), cx);
++                let s = &v.shell.pack_import;
++                assert_eq!(s.request, Some(new));
++                assert_eq!(s.phase, Phase::Inspecting);
++                assert!(s.name.is_none() && s.inspection.is_none() && s.error.is_none());
++                assert!(!current.is_cancelled());
++                v.pack_import_closed();
++                assert!(current.is_cancelled());
++                assert!(v.shell.pack_import.request.is_none());
++            }
++        });
++        Ok(())
++    })();
++    assert!(result.is_ok(), "{result:?}");
++}
++
++#[gpui::test]
++fn picker_versions_preserve_exact_detail_and_never_install(cx: &mut gpui::TestAppContext) {
++    let result = (|| -> anyhow::Result<()> {
++        let root = tempfile::tempdir()?;
++        let archive = root.path().join("Garden.zip");
++        let fixtures = include_str!("preview-fixtures.hex");
++        let app = root.path().join("library");
++        let (engine, mut receiver) = crate::Engine::with_root(app.clone())?;
++        // Opening the engine already creates its application root.
++        assert_eq!(std::fs::read_dir(&app)?.count(), 0);
++        let sentinel = app.join("existing.txt");
++        std::fs::write(&sentinel, b"keep")?;
++        let (view, cx) = crate::test_support::window(cx, |window, cx| {
++            let mut view = crate::tests::test_view(window, cx);
++            view.preferences.reduce_motion = true;
++            view.start_pack_wizard(cx);
++            view.engine = Some(engine);
++            view
++        });
++        cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(720.)));
++        let mut previous = None;
++        for (index, fixture) in fixtures.lines().enumerate() {
++            let bytes = fixture.as_bytes().as_chunks::<2>().0.iter()
++                .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
++                .collect::<anyhow::Result<Vec<_>>>()?;
++            std::fs::write(&archive, &bytes)?;
++            view.update(cx, |view, cx| {
++                view.shell.pack_import.operation_id = Some("prior-ordinary-attempt".into());
++                view.choose_pack_source(cx);
++            });
++            let chosen = archive.clone();
++            cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
++            cx.run_until_parked();
++            let id = view.read_with(cx, |v, _| v.shell.pack_import.request)
++                .context("picker did not start an inspection")?;
++            if let Some(old) = previous {
++                view.update(cx, |v, cx| {
++                    v.receive_pack_inspected(old, archive.clone(), Err("late failure".into()), cx);
++                    assert_eq!(v.shell.pack_import.request, Some(id));
++                });
++            }
++            previous = Some(id);
++            receive_inspection(&view, cx, &mut receiver)?;
++            assert!(cx.debug_bounds("modpack-confirm").is_none());
++            let blocked = view.read_with(cx, |v, _| -> anyhow::Result<_> {
++                let s = &v.shell.pack_import;
++                let p = s.preview.as_ref().context("worker did not produce a preview")?;
++                let docs: Vec<_> = p.plans.rows().keys().map(|k| k.document.as_str()).collect();
++                let bad = p.plans.rows().keys().last().context("missing blocked row")?;
++                if index == 0 {
++                    assert_eq!(docs, ["versions/1.20.1/1.20.1.json", "versions/a/a.json", "versions/b/b.json", "versions/lost/lost.json"]);
++                    assert_eq!(p.selected.len(), 3);
++                    assert!(p.detail.is_none());
++                } else if index == 1 {
++                    assert_eq!(docs, ["versions/lost/lost.json"]);
++                    assert_eq!(p.detail.as_ref(), Some(bad));
++                    assert!(p.selected.is_empty());
++                } else if index == 2 || index == 3 {
++                    assert_eq!(docs, ["versions/1.20.1/1.20.1.json"]);
++                    assert_eq!(p.detail.as_ref(), Some(bad));
++                    assert_eq!(p.selected.len(), usize::from(index == 2));
++                    let text = preview_copy::status(&p.plans.rows()[bad], Language::English);
++                    if index == 2 {
++                        assert_eq!(text, "Minecraft 1.20.1 · Vanilla (no mod loader)");
++                    } else {
++                        assert!(text.contains("the mod loader could not be determined"));
++                    }
++                } else {
++                    assert_eq!(docs.len(), 2);
++                    assert!(p.detail.is_none());
++                    assert_eq!(p.selected.len(), usize::from(index == 4));
++                }
++                if index != 2 && index != 3 {
++                    for lang in Language::ALL {
++                        assert!(preview_copy::status(&p.plans.rows()[bad], lang).contains("absent"));
++                    }
++                }
++                assert!(s.inspection.is_none() && s.name.is_none() && s.operation_id.is_none());
++                Ok(bad.clone())
++            })?;
++            if index == 0 {
++                view.update_in(cx, |v, window, cx| -> anyhow::Result<()> {
++                    let mut base = blocked.clone();
++                    base.document = "versions/1.20.1/1.20.1.json".into();
++                    v.handle_pack_import(Action::TogglePreview(id, base), window, cx);
++                    let mut b = blocked.clone();
++                    b.document = "versions/b/b.json".into();
++                    let mut foreign = b.clone();
++                    foreign.archive_sha256 = [0; 32];
++                    v.handle_pack_import(Action::PreviewDetail(id, foreign), window, cx);
++                    assert!(v.shell.pack_import.preview.as_ref().is_some_and(|p| p.detail.is_none()));
++                    for key in [b, blocked.clone()] {
++                        v.handle_pack_import(Action::PreviewDetail(id, key.clone()), window, cx);
++                        assert_eq!(v.page_spec().wizard, Some(WizardKey::PackPreview(id, Some(key))));
++                        v.handle(UiAction::WizardBack, window, cx);
++                        let p = v.shell.pack_import.preview.as_ref().context("Back discarded the preview")?;
++                        assert!(p.detail.is_none());
++                        assert_eq!(p.selected.len(), 2);
++                    }
++                    Ok(())
++                })?;
++            }
++            view.update_in(cx, |v, window, cx| {
++                v.handle_pack_import(Action::Confirm, window, cx);
++                v.handle_pack_import(Action::Retry, window, cx);
++                assert_eq!(v.shell.pack_import.phase, Phase::Preview);
++                assert!(v.shell.pack_import.request.is_none());
++                assert!(v.shell.pack_import.operation_id.is_none());
++                assert!(v.shell.pack_import.tracker.is_none());
++            });
++            assert_eq!(std::fs::read(&archive)?, bytes);
++            assert_eq!(std::fs::read_dir(&app)?.count(), 1);
++            assert_eq!(std::fs::read(&sentinel)?, b"keep");
++        }
++        assert_eq!(std::fs::read_dir(root.path())?.count(), 2);
++        Ok(())
++    })();
++    assert!(result.is_ok(), "{result:?}");
++}
+--- a/crates/block-ui/src/games/modpack_import.rs
++++ b/crates/block-ui/src/games/modpack_import.rs
+@@ -6,6 +6,14 @@
+ //! reads.
+ #![expect(clippy::redundant_pub_crate, reason = "Private import presentation.")]
+ 
++#[path = "modpack_import/preview.rs"]
++mod preview;
++#[path = "modpack_import/preview_copy.rs"]
++mod preview_copy;
++
++use crate::engine::PackReview;
++use block_launcher::modpack::CandidateKey;
++use preview::Preview;
+ use std::{collections::BTreeSet, path::PathBuf};
+ 
+ use block_launcher::{
+@@ -41,6 +49,8 @@
+     /// One optional CurseForge reference, named by project and file ID.
+     ToggleCurse(u64, u64),
+     ToggleRequired,
++    TogglePreview(uuid::Uuid, CandidateKey),
++    PreviewDetail(uuid::Uuid, CandidateKey),
+     Confirm,
+     Stop,
+     Retry,
+@@ -66,6 +76,7 @@
+     Choose,
+     Inspecting,
+     Review,
++    Preview,
+     Installing,
+     Blocked,
+     Stopped,
+@@ -249,6 +260,7 @@
+     /// Source that owns the currently retained name and choices.
+     accepted_source: Option<PathBuf>,
+     pub inspection: Option<PackInspection>,
++    preview: Option<Preview>,
+     /// Present while a plain archive's target still needs explicit choices.
+     pub draft: Option<TargetDraft>,
+     pub selected_files: BTreeSet<String>,
+@@ -288,6 +300,7 @@
+             source: None,
+             accepted_source: None,
+             inspection: None,
++            preview: None,
+             draft: None,
+             selected_files: BTreeSet::new(),
+             selected_curse_files: BTreeSet::new(),
+@@ -437,6 +450,7 @@
+             source: self.source.clone(),
+             accepted_source: self.accepted_source.clone(),
+             inspection: self.inspection.clone(),
++            preview: self.preview.as_ref().map(Preview::snapshot),
+             draft: self.draft.clone(),
+             selected_files: self.selected_files.clone(),
+             selected_curse_files: self.selected_curse_files.clone(),
+@@ -565,6 +579,7 @@
+         self.cancel.cancel();
+         self.cancel = CancellationToken::new();
+         self.inspection = None;
++        self.preview = None;
+         self.reset_target();
+         self.error = None;
+         self.phase = Phase::Inspecting;
+@@ -624,6 +639,14 @@
+     /// The wizard heading copy for the current phase.
+     pub(super) fn chrome(&self, language: Language) -> (String, String) {
+         match self.phase {
++            Phase::Preview => (
++                tr!(language, if self.preview.as_ref().is_some_and(|p| p.detail.is_some()) {
++                    "modpack.preview.detail"
++                } else {
++                    "modpack.preview.list"
++                }),
++                tr!(language, "modpack.preview.note"),
++            ),
+             Phase::Choose => (
+                 tr!(language, "modpack.header.choose.title"),
+                 tr!(language, "modpack.header.choose.description"),
+@@ -711,7 +734,7 @@
+         self.receive_pack_inspected(
+             request,
+             source,
+-            Ok((inspection, PackSelection::default())),
++            Ok(PackReview::Ordinary(Box::new(inspection), PackSelection::default())),
+             cx,
+         );
+         if name == "modpack-review" {
+@@ -1041,6 +1064,7 @@
+         let state = &mut self.shell.pack_import;
+         state.request = None;
+         if state.phase == Phase::Inspecting {
++            state.cancel.cancel();
+             state.phase = Phase::Choose;
+         }
+         if let Some(draft) = state.draft.as_mut()
+@@ -1134,6 +1158,8 @@
+                 return;
+             }
+             Action::Choose => self.choose_pack_source(cx),
++            Action::TogglePreview(id, key) => self.toggle_pack_preview(id, &key),
++            Action::PreviewDetail(id, key) => self.open_pack_preview_detail(id, key, cx),
+             Action::ToggleFile(path) => self.shell.pack_import.toggle_file(&path),
+             Action::ToggleCurse(project, file) => {
+                 self.shell.pack_import.toggle_curse(project, file);
+@@ -1154,6 +1180,9 @@
+             }
+             Action::Stop => self.stop_pack_import(),
+             Action::Retry => {
++                if self.shell.pack_import.phase == Phase::Preview {
++                    return;
++                }
+                 if self.shell.pack_import.inspection.is_none() {
+                     if let Some(source) = self.shell.pack_import.source.clone()
+                         && self.shell.pack_import.request.is_none()
+@@ -1241,7 +1270,7 @@
+         if state.request.is_some()
+             || !matches!(
+                 state.phase,
+-                Phase::Choose | Phase::Review | Phase::Blocked | Phase::Stopped
++                Phase::Choose | Phase::Review | Phase::Preview | Phase::Blocked | Phase::Stopped
+             )
+         {
+             return;
+@@ -1272,7 +1301,7 @@
+         selection: Result<Option<PathBuf>, ()>,
+         cx: &mut Context<'_, Self>,
+     ) {
+-        if !self.shell.pack_import.accepts(request) {
++        if self.shell.pack_import.running() || !self.shell.pack_import.accepts(request) {
+             return;
+         }
+         self.shell.pack_import.request = None;
+@@ -1393,7 +1422,7 @@
+                 state.phase = Phase::Choose;
+             }
+             Phase::Installing => state.cancel.cancel(),
+-            Phase::Choose | Phase::Review | Phase::Blocked | Phase::Stopped | Phase::Complete => {}
++            Phase::Choose | Phase::Review | Phase::Preview | Phase::Blocked | Phase::Stopped | Phase::Complete => {}
+         }
+     }
+ 
+@@ -1553,10 +1582,10 @@
+         &mut self,
+         request: uuid::Uuid,
+         source: PathBuf,
+-        result: Result<(PackInspection, PackSelection), String>,
++        result: Result<PackReview, String>,
+         cx: &mut Context<'_, Self>,
+     ) {
+-        if !self.shell.pack_import.accepts(request) {
++        if self.shell.pack_import.phase != Phase::Inspecting || !self.shell.pack_import.accepts(request) {
+             return;
+         }
+         let state = &mut self.shell.pack_import;
+@@ -1565,7 +1594,20 @@
+         state.source = Some(source.clone());
+         let mut archive_name = None;
+         match result {
+-            Ok((inspection, selection)) => {
++            Ok(PackReview::Versions(plans)) => {
++                self.release_pack_tracker();
++                let state = &mut self.shell.pack_import;
++                *state = State {
++                    source: Some(source),
++                    phase: Phase::Preview,
++                    preview: Some(Preview::new(request, plans)),
++                    return_to: state.return_to.take(),
++                    source_drawer_kind: state.source_drawer_kind.take(),
++                    ..State::default()
++                };
++            }
++            Ok(PackReview::Ordinary(inspection, selection)) => {
++                let inspection = *inspection;
+                 if state.operation_id.is_none() && state.accepted_source.as_deref() != Some(&source)
+                 {
+                     state.name = None;
+@@ -1791,6 +1833,7 @@
+                     .debug_selector(|| "modpack-heading".into()),
+             );
+         content = content.child(match state.phase {
++            Phase::Preview => self.pack_preview_body(state, language, cx),
+             Phase::Choose => self.modpack_choose_body(state, language),
+             Phase::Inspecting => self.modpack_working_body(
+                 tr!(language, "modpack.inspecting.progress"),
+@@ -2675,6 +2718,13 @@
+     ) -> AnyElement {
+         let state = &self.shell.pack_import;
+         let (id, label, action, variant, disabled) = match state.phase {
++            Phase::Preview => (
++                "modpack-choose",
++                self.pack_choose_again_label(state, language),
++                Action::Choose,
++                ButtonVariant::Outline,
++                state.request.is_some(),
++            ),
+             Phase::Choose => (
+                 "modpack-choose",
+                 tr!(language, "modpack.action.choose"),
+@@ -2926,7 +2976,7 @@
+         Ok(())
+     }
+ 
+-    fn receive_inspection(
++    pub(super) fn receive_inspection(
+         view: &Entity<Block>,
+         cx: &mut gpui::VisualTestContext,
+         receiver: &mut tokio::sync::mpsc::Receiver<crate::Message>,
+@@ -6124,6 +6174,7 @@
+                 let mut view = crate::tests::test_view(window, cx);
+                 view.preferences.reduce_motion = true;
+                 view.start_pack_wizard(cx);
++                view.shell.pack_import.begin_inspection();
+                 view.shell.pack_import.request = Some(initial);
+                 view
+             });
+@@ -6132,7 +6183,7 @@
+                 view.receive_pack_inspected(
+                     initial,
+                     original.clone(),
+-                    Ok((inspection.clone(), PackSelection::default())),
++                    Ok(PackReview::Ordinary(Box::new(inspection.clone()), PackSelection::default())),
+                     cx,
+                 );
+             });
+@@ -6167,7 +6218,7 @@
+                 view.receive_pack_inspected(
+                     same,
+                     original.clone(),
+-                    Ok((inspection.clone(), PackSelection::default())),
++                    Ok(PackReview::Ordinary(Box::new(inspection.clone()), PackSelection::default())),
+                     cx,
+                 );
+             });
+@@ -6190,7 +6241,7 @@
+                 view.receive_pack_inspected(
+                     other,
+                     root.path().join("other.mrpack"),
+-                    Ok((other_inspection, PackSelection::default())),
++                    Ok(PackReview::Ordinary(Box::new(other_inspection), PackSelection::default())),
+                     cx,
+                 );
+             });
+@@ -6271,6 +6322,7 @@
+         // An unreadable replacement displays the attempted source and retains the editor.
+         let failed = uuid::Uuid::new_v4();
+         view.update(cx, |view, cx| {
++            view.shell.pack_import.begin_inspection();
+             view.shell.pack_import.request = Some(failed);
+             view.receive_pack_inspected(
+                 failed,
+@@ -6307,7 +6359,7 @@
+             view.receive_pack_inspected(
+                 next,
+                 PathBuf::from("other.mrpack"),
+-                Ok((inspection, PackSelection::default())),
++                Ok(PackReview::Ordinary(Box::new(inspection), PackSelection::default())),
+                 cx,
+             );
+         });
+--- a/crates/block-ui/src/navigation/actions.rs
++++ b/crates/block-ui/src/navigation/actions.rs
+@@ -583,6 +583,9 @@
+         if !self.router.game_wizard() {
+             return;
+         }
++        if self.pack_wizard_active() && self.back_pack_preview_detail(window, cx) {
++            return;
++        }
+         if self.pack_wizard_active() && !self.game_wizard_has_step_back() {
+             return;
+         }
+--- a/crates/block-ui/src/navigation/navigation.rs
++++ b/crates/block-ui/src/navigation/navigation.rs
+@@ -268,11 +268,12 @@
+     },
+ }
+ 
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[derive(Clone, Debug, PartialEq, Eq)]
+ pub(super) enum WizardKey {
+     Authentication(AuthStep),
+     Game(WizardStep, Option<WizardPage>),
+     Pack(PackPhase),
++    PackPreview(uuid::Uuid, Option<block_launcher::modpack::CandidateKey>),
+ }
+ 
+ /// Content selection and motion use the same page and region identity.
+@@ -348,6 +349,8 @@
+             Some(WizardKey::Pack(PackPhase::Choose)) => "pack_choose",
+             Some(WizardKey::Pack(PackPhase::Inspecting)) => "pack_inspecting",
+             Some(WizardKey::Pack(PackPhase::Review)) => "pack_review",
++            Some(WizardKey::PackPreview(_, Some(_))) => "pack_version_detail",
++            Some(WizardKey::PackPreview(_, None) | WizardKey::Pack(PackPhase::Preview)) => "pack_versions",
+             Some(WizardKey::Pack(PackPhase::Installing)) => "pack_installing",
+             Some(WizardKey::Pack(PackPhase::Blocked)) => "pack_blocked",
+             Some(WizardKey::Pack(PackPhase::Stopped)) => "pack_stopped",
+@@ -417,7 +420,7 @@
+         {
+             Some(WizardKey::Authentication(auth.motion_key()))
+         } else if page == Page::GameWizard && self.pack_wizard_active() {
+-            Some(WizardKey::Pack(self.shell.pack_import.phase))
++            Some(self.shell.pack_import.wizard_key())
+         } else if current == Some(Task::GameWizard) && matches!(self.form, Some(Form::Instance(_)))
+         {
+             Some(WizardKey::Game(
+--- a/crates/block-ui/src/navigation/transitions.rs
++++ b/crates/block-ui/src/navigation/transitions.rs
+@@ -157,7 +157,7 @@
+             let snapshot = Rc::new(self.visual_snapshot(cx));
+             let page = SceneKey::Page(spec.key);
+             let detail = SceneKey::Detail(spec.detail.clone());
+-            let wizard = spec.wizard.map(SceneKey::Wizard);
++            let wizard = spec.wizard.clone().map(SceneKey::Wizard);
+             let page_changed = self
+                 .motion
+                 .page
+--- a/crates/block-ui/src/runtime/engine.rs
++++ b/crates/block-ui/src/runtime/engine.rs
+@@ -29,6 +29,7 @@
+     crash::{CrashReport, ExitOutcome},
+     executor::{ExecutionEvent, Executor},
+     library::Library,
++    modpack::{FreshInspection, PackInspection, PackSelection, batch::Plans, inspect_fresh_cancellable},
+     plan::compile,
+     recipe::LaunchRecipe,
+     resolver::{ResolveContext, resolve},
+@@ -53,13 +54,19 @@
+ }
+ 
+ #[derive(Debug)]
++pub(super) enum PackReview {
++    Ordinary(Box<PackInspection>, PackSelection),
++    Versions(Plans),
++}
++
++#[derive(Debug)]
+ pub(super) struct PackInstallRequest {
+     pub request: uuid::Uuid,
+     pub instance_id: String,
+     pub instance_name: String,
+     pub source: PathBuf,
+-    pub inspection: block_launcher::modpack::PackInspection,
+-    pub selection: block_launcher::modpack::PackSelection,
++    pub inspection: PackInspection,
++    pub selection: PackSelection,
+     pub defaults: GameDefaults,
+     pub cancel: CancellationToken,
+ }
+@@ -132,13 +139,7 @@
+     PackInspected {
+         request: uuid::Uuid,
+         source: PathBuf,
+-        result: Result<
+-            (
+-                block_launcher::modpack::PackInspection,
+-                block_launcher::modpack::PackSelection,
+-            ),
+-            String,
+-        >,
++        result: Result<PackReview, String>,
+     },
+     PackCreated {
+         request: uuid::Uuid,
+@@ -394,15 +395,14 @@
+             let result = tokio::task::spawn_blocking(move || {
+                 ensure!(!cancel.is_cancelled(), "pack import cancelled");
+                 let Some(instance) = instance else {
+-                    return Ok((
+-                        block_launcher::modpack::inspect_for_creation_cancellable(
+-                            &selected, &cancel,
+-                        )?,
+-                        Default::default(),
+-                    ));
++                    return Ok(match inspect_fresh_cancellable(&selected, &cancel)? {
++                        FreshInspection::Ordinary(pack) => PackReview::Ordinary(pack, PackSelection::default()),
++                        FreshInspection::Versions(plans) => PackReview::Versions(plans),
++                    });
+                 };
+                 let library = Library::new(root, Arc::new(|_| {}), Arc::new(|_| {}))?;
+-                library.inspect_pack_cancellable(&selected, Some(&instance), &cancel)
++                let (pack, selection) = library.inspect_pack_cancellable(&selected, Some(&instance), &cancel)?;
++                Ok::<_, anyhow::Error>(PackReview::Ordinary(Box::new(pack), selection))
+             })
+             .await
+             .map_err(|error| format!("Pack inspection failed: {error}"))

@@ -1,0 +1,427 @@
+Row 7 — in-scope implementation verified; fixed-preset routing remains open
+Date: 2026-11-27 (task date). Host: macOS arm64. Existing Block checkout only.
+Read: AGENTS.md, full plan row 7 (and the row 9 dependency), Wave 1 baseline,
+wizard/preset, Forge, NeoForge and Fabric/Quilt tests, and their owner call paths.
+
+Routing decisions required before source edits
+- The existing Quick Setup label and action share setup_recommendation() in
+  crates/block-ui/src/setup/first_run.rs:223, 415, 638. It picks the first
+  allowed catalog release; the fallback at line 124 is 1.21.1. A refresh can
+  therefore change the displayed and applied preset. The unchanged real GPUI
+  owner test in setup/first_run_tests.rs asserts both the label and actual
+  vanilla draft: catalog release 1.20.6 when supplied, 1.21.1 on catalog error
+  or snapshots only; it asserts the action does not auto-save. This is a
+  concrete reproduction of behavior contrary to the fixed 26.3 requirement,
+  not a newly authored failing test. A wizard-only override would make the
+  label disagree with the draft. Route the shared decision and its test to
+  the dirty first-run owner, or assign the fixed quick preset and its coverage
+  to row 9; do not change the ordinary latest-release default to emulate it.
+- install::fabric::LoaderVersion has only version and stable. The same
+  Message::LoaderVersions dispatches to the pack receiver first and then the
+  wizard (runtime/events.rs:132); games/modpack_import.rs and
+  controls/select_catalog_tests.rs construct the struct directly. Route a
+  richer shared response and migrate both consumers and their fixtures, or
+  authorize a wizard-specific response alongside the existing pack contract.
+  Do not encode latest/recommended in stable or compute them on search results.
+  Keep Forge promotions separate from installer membership and resolve an
+  official promotion only against an exact compatible coordinate.
+- Preferences lives at settings/appearance.rs (in scope). Ordinary creation
+  sends Created after catalog commit but before install; setup creation sends
+  Created after a save that intentionally does not install. Treating the
+  common event as success would record a cancelled/failed ordinary install.
+  Put recents at the actual success boundaries and leave imports untouched;
+  demonstrate on reloaded preferences, not just in-memory draft or Created.
+
+Primary sources and credential-free probes
+- Fabric: https://github.com/FabricMC/fabric-meta/blob/master/README.md and
+  https://meta.fabricmc.net/ document v2 per-game loader endpoints. The live
+  https://meta.fabricmc.net/v2/versions/loader/1.20.1 response had 255 rows;
+  sampled 0.20.1 stable=true, 0.20.0 stable=false (no hyphen does not imply stable).
+- Quilt: https://github.com/QuiltMC/update-quilt-meta and
+  https://meta.quiltmc.org/v3/versions/loader/1.20.1. The live response had 310
+  rows, first five 0.20.0-beta.9, beta.7, beta.8, beta.1, beta.2, all missing
+  loader.stable. Provider ordering and stable evidence cannot be presumed.
+- Forge: https://files.minecraftforge.net/net/minecraftforge/forge/index_1.20.1.html
+  and https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json
+  agree on promoted 1.20.1 latest 47.4.29 and recommended 47.4.28 in the web
+  read. Workstation direct GETs to promotions and
+  https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml
+  returned HTTP 403; web read proves the promotions schema, not native access.
+- NeoForge: https://github.com/neoforged/NeoForge/discussions/3108 and
+  https://docs.neoforged.net/docs/1.20.6/gettingstarted/versioning/.
+  Both Maven bodies fetched from
+  https://maven.neoforged.net/releases/net/neoforged/{forge,neoforge}/maven-metadata.xml.
+  Historical net.neoforged:forge contained 1.20.1-47.1.7, 1.20.1-47.1.5,
+  1.20.1-47.1.8; main net.neoforged:neoforge did not list 1.20.1 coordinates.
+- Mojang: https://piston-meta.mojang.com/mc/game/version_manifest_v2.json.
+  Observed 1.20.1 time 2026-11-27T07:01:33+00:00 versus releaseTime
+  2023-06-12T13:25:51+00:00. 26.3 is plan input, not a compatibility claim.
+
+Locked unchanged-checkout tests (Cargo offline)
+mon_R2AE4FDMNJ4RECD7 and mon_X0GP7MVQWTM3R1YC completed exit 0.
+cargo test --locked -p block-launcher --lib install::fabric::tests 10/10
+cargo test --locked -p block-launcher --lib install::forge::tests 8/8
+cargo test --locked -p block-launcher --lib install::neoforge::tests 19/19
+cargo test --locked -p block-ui --lib game_wizard 60/60
+cargo test --locked -p block-ui --lib recommended_game_prefills_the_displayed_release_or_built_in_fallback 1/1
+Wizard/provider counts repeat the unchanged baseline, not a red/green fix.
+
+Native and persistence acceptance
+Not run: no implementation to build after the required scope stop, therefore
+no native binary run/hash, Location assertion, desktop action/ref/position or
+PNG. The GPUI owner test is not desktop QA. No real preference reload, fourth
+success eviction, failure/cancel/import preservation, or launch claim.
+Not available in this scope: later-row dedicated picker/recents UI; no invented
+desktop path. No remote host sync.
+
+Ultraqa classification
+1 malformed input — existing focused tests passed (malformed JSON/XML, identity
+  and DOCTYPE checks); no new parser to validate.
+2 prompt injection — not applicable: there is no model instruction path.
+3 cancel/resume — existing provider deadline/backoff and wizard cancellation
+  passed; reloaded preference preservation not covered.
+4 stale state — existing wizard switched-game and delisted-build regressions
+  passed; Forge promotion mapping/filtering still unverified.
+5 dirty worktree — tracked diff SHA-256 unchanged, index empty, protected files
+  untouched; no staging, commit, branch, checkout, formatting or push.
+6 hung/long commands — bounded watches (240/60 s), individual test invocations
+  bounded (50/40 s). The read-only Git pager prompted after all baseline tests;
+  dismissed once and used --no-pager thereafter; watcher completed normally.
+7 flaky tests — unchanged focus suites rerun; no changed tests to cycle.
+8 misleading output — counted actual test runner results and asserted teardown
+  independently; test exit 0 does not prove fixed preset or persistence.
+9 repeated interruptions — no changed operation to interrupt; existing
+  cancellation tests are not a repeated native cancellation claim.
+
+Cleanup and scope receipt
+Rechecked no entry or symlink at /tmp/block-row7.6Hye8miv or
+/tmp/block-row7-repro.fuMWnh6E. ps found no PID 46985, 46991, 46995, 47113,
+or 47387 (task test caffeinate wrappers). No native app launched.
+Branch main, HEAD 04e1477e3192c7d7ce0cbf850025284140461d0b. Tracked binary
+diff SHA-256 before and after:
+9f9d5cdf163bfd013b51bde6e7cbe33e2d0e2afaa4acc64b4c59f26320f63104.
+No source/test/config files changed during the initial baseline above.
+
+Continuation implementation and verification (supersedes the initial stop)
+- `install/fabric.rs`: compatible Quilt/Fabric outputs sort by the existing
+  semver comparator and no longer infer stability without affirmative evidence.
+- `install/forge.rs`, `install/forge_tests.rs`: exact compatible Maven results
+  resolve promoted Latest and Recommended independently, including unambiguous
+  historical suffixes. An unavailable promotions feed yields no official badges
+  without delisting a Maven build or adding a dependency to installer checks.
+- `runtime/engine.rs`, `games/game_wizard.rs`: wizard-specific Forge fetch
+  preserves the shared import response. Status is resolved before search; request
+  identity rejects stale status. Selected Mojang metadata displays releaseTime's
+  date. No Vanilla request. NeoForge 1.20.1 already uses the historical artifact.
+- `settings/appearance.rs` and engine: dedicated atomic preference update after
+  setup save and ordinary installation success. Settings saves keep existing
+  recents rather than replacing them from a stale draft. Default is empty.
+  Real preference reload tests assert four successes drop the oldest, reusing a
+  version moves it to the front, rejected/cancelled setup leaves it unchanged,
+  and an actual registration batch leaves it unchanged.
+
+Red: unordered Quilt 0/1 (wrong order/unknown stability), missing setup
+preference 0/1 (successful save but actual Null vs ["1.21.1"]), missing
+Forge status 0/1 (actual Null vs expected true). The earlier prefs harness
+attempt panicked before entering the reactor and is not the product red.
+Green: mon_DY1K3GKAZY5C81RG, exit 0; locked Fabric 11/11, Forge 9/9,
+NeoForge 19/19, wizard 62/62 twice (0.79 s and 0.67 s); locked block-app
+ordinary binary build passed. Workspace formatting, full suite, Linux ARM64
+and Windows AMD64 were not run. Rust LSP was unavailable; Cargo compiled.
+
+Native continuation, macOS/arm64, no scenario or credentials
+mon_N4SSDBDHA8588BMV, exit 0. Ran `target/debug/block --data-dir
+/private/tmp/b-r7qa.zm4ey1RP`, PID 59305, window 7061, 360x720 at (1100,360).
+Built and running binary SHA-256:
+32299026602a030df3c8ad42c93b7eed6019adacb7645c5fcd708467a5dbb86b.
+Before input, checked [storage] in block.toml: canonical library and cache
+were directly inside the real QA root. After save and cancel, rechecked
+library and parsed the actual block-global.toml [preferences].
+Cua Driver AXPress sequence (window 7061; no synthetic effects or coordinates):
+  s00000002:5 Game, originally "Not Configured"
+  s00000003:8 Recommended setup, "Minecraft 26.3 · Vanilla"
+  s00000004:16 Save game setup. Originals: My Minecraft, 26.3 Stable release,
+    Vanilla, Automatic Java / 2 GB / 1280 × 720, OptiFine not selected.
+    Observed "Configured. Saved, preparation needed" and one real instance
+    directory (452df544-bb95-4664-962a-388f515543cc), and asserted the actual
+    persisted list ["26.3"]. No preparation or game launch was attempted.
+  s00000005:6 Game; s00000006:10 Custom setup
+  s00000007:9 Minecraft version: 26.3; s00000008:7 selected 26.2;
+  s0000000a:58 Cancel, restored the displayed 26.3. Re-read the preference
+    document and confirmed ["26.3"] and exactly the same instance directory.
+The observed 26.3 matched the live catalog, not a fixed preset guarantee.
+Screenshots/visual QA: macOS Cua Driver refused with
+direct_capture_consent_required; an AX transcript is not PNG evidence.
+Native fourth-create eviction, failing create, import, loader badge/search,
+and displayed date were not exercised. Forge direct upstream returned 403
+on the earlier credential-free probe; local promotion fixture is not live QA.
+No later-row recents picker UI was invented.
+
+Continued ultraqa: red provider fixture, duplicate/eviction/failed/cancelled
+setup reload, import reload, and native select-then-cancel are additional
+probes for keys 1, 3, 4, 7 and 8; repeated interruptions (9) are covered by
+separate existing provider cancel/stale-generation tests plus the independent
+native cancellation, not a claim about restarting a running installation.
+Keys 2, 5 and 6 retain the classifications above. Final scope check
+`git diff --check` clean on task files; no index writes. The two protected
+files retain respective SHA-256 020895fcedfb46ec341ff5d4922e5d5972e773c92a2181979e125325a97b427c
+and c96c0bd2c170f5ae1b19eb0c452a10cbedc885f7b081d187e6e117e148d4041a.
+Existing oversized owners were carried to avoid a cross-row restructuring.
+
+Continuation cleanup receipts: first native attempt mon_P5BEJ97M5RW80V74
+removed /private/tmp/b-r7qa.dvD7wBl7 and PIDs 53427, 53426, 53425; its
+binary predates the final Forge/date UI changes. Final AX session ended and
+watcher confirmed removed /private/tmp/b-r7qa.zm4ey1RP and PIDs 59305,
+59304, 59303. Bounded build/test watchers emitted ROW7_TEMP_REMOVED for
+their owned temp roots; no remote sync or user directory changed.
+
+Narrow first-run authorization follow-up
+Before editing, read-only `git diff --no-ext-diff --no-textconv -U3 HEAD`
+captured user hunks in first_run.rs at HEAD lines 728–1021 (five hunks)
+and in first_run_tests.rs at HEAD lines 480–758 (five hunks). No overlap
+with recommendation/import callsites at original lines 24, 123–140,
+223–237, 414–422, 470–473 and 635–678, or preset fixtures at 1622–1750.
+Whole pre-edit diff SHA-256:
+  first_run.rs       59843e994a1ec5813794a95aca5e35b1ec242e408f48f5f345e8d239b33fe525
+  first_run_tests.rs 82b727bfade2091de0e93cde7007c317d4918d64b7b91699d5b78baf7888d1a2
+  locales/settings.json eb35166ce0de04fd56797305be4c9f109ab2fa6123433473a8788534d7bb0ff9
+After edits, split the same diffs at unified hunk headers and compared every
+pre-edit hunk body byte-for-byte with the final bodies: 5/5 and 5/5 present
+unchanged; all locale file bytes also unchanged. Index remains empty and
+scoped `git diff --check` is clean.
+
+The shared first-run 26.3 constant now drives both the existing label and
+the existing draft setter; it no longer reads load state or catalog order.
+Custom/default draft, selected-version compatibility and submission routes
+were not changed. No new creation on opening the preset.
+Tests now assert the Quick Setup label and draft at loading and against a
+different catalog release, provider failure, and snapshots-only catalogs;
+the rendered date fixture distinguishes releaseTime from time. The Forge
+fixture drives the actual wizard render with three compatible builds,
+distinct Latest/Recommended and a third old stable build: no filter shows
+both markers; filtering to Recommended keeps only Recommended; filtering
+to the third build shows neither. This uses the existing GPUI product
+surface and local provider data, not a claim of a successful live 403 feed.
+
+Preset red, mon_W76F3M7HVXPS9D2J: 0/1, exit 101 on rendered
+`Minecraft 1.20.6 · Vanilla` vs `Minecraft 26.3 · Vanilla`. Follow-up
+watcher mon_MKSN08FXVT0FR3CC: exit 101 before tests or native rebuild.
+Out-of-scope dirty registration changes fail dependency compilation:
+  E0624 at catalog/registration.rs:117 calls private game_import.rs:62
+  `verify`; E0599 at game_import.rs:181 calls missing Result::is_err_or.
+Neither path was edited for row 7. The follow-up preset/date/Forge tests
+have no green result yet. The earlier physical AX receipt remains evidence
+only for its exact binary, not for this fixed preset. No second route for
+screen capture was attempted; screenshot unavailable by prior denial.
+Both follow-up temp roots /tmp/block-row7.8gF259Ic and
+/tmp/block-row7.Fx7C7qki absent, and PIDs 60968 and 61353 absent
+independently after both watchers returned.
+
+Orchestration handoff: user assigned the two compiler fixes to row 1 and
+instructed row 7 not to restart tests/QA until orchestration relaunches it.
+The passive watcher mon_20XWQ060GKTF7JK1 (bash_60) was killed and confirmed
+stopped; it owned no temp root or inhibitor. Subsequent read-only inspection
+found both original error sites changed by row 1: registration now calls
+`candidate.verify_review`, and the canonicalization guard uses `is_ok_and`.
+The row 1 evidence file still contains only pre-fix results; these source
+changes are not proof of a buildable handoff. No compiler or desktop run
+was restarted. Scoped diff check clean; index empty.
+
+Authorized relaunch — conclusive broader-test blocker, not a compile error
+Existing checkout, HEAD 04e1477e3192c7d7ce0cbf850025284140461d0b; tracked
+binary diff SHA-256 before and after both runs:
+aa6632a4a7dfd31be975c7abe519bfe842907acb1950419b43d05c6fb9ab823f.
+Index empty. No source edits in this relaunch. Cargo offline, bounded runs.
+mon_NQJ2ET9N8KRQXPBP:
+  cargo test --locked -p block-ui --lib game_wizard — exit 0, 63/63.
+  cargo test --locked -p block-ui --lib first_run_tests — exit 101, 44 pass,
+    1 fail. The two previous sibling compiler errors did not recur.
+mon_D7DMZGVXB1W4GB96:
+  cargo test --locked -p block-launcher --lib install::fabric::tests — exit 0, 11/11.
+  cargo test --locked -p block-launcher --lib install::forge::tests — exit 0, 9/9.
+  cargo test --locked -p block-launcher --lib install::neoforge::tests — exit 0, 19/19.
+  cargo test --locked -p block-ui --lib game_wizard — exit 0, 63/63 again.
+  cargo test --locked -p block-ui --lib first_run_tests::direct_registration_keeps_the_new_game_library_default -- --nocapture
+    — exit 101, 0 pass, 1 fail. First/only failure:
+    first_run_tests.rs:382:9 expected the "local" registration outcome to
+    be Outcome::Saved. This existing test's assertion was not changed.
+Both new wizard render assertions (full-catalog Forge markers under search
+and releaseTime != time) passed on both wizard runs; the fixed-preset tests
+had no failure in the broader first-run suite. The conditional ordinary
+binary rebuild and new AX run were not started because the suite was not
+green. The earlier binary/AX receipt is not a receipt for this snapshot.
+No screen capture or alternate route attempted.
+Both watchers ended (101); independently verified no entry or symlink at
+/tmp/block-row7.plw8sXbj and /tmp/block-row7.M2UjpeFQ, and no task PIDs
+62165, 62322, 66902, 66905, 66908, 67025, or 67028. No watcher left alive.
+
+Registration regression routing follow-up: row 1's ledger now records
+passing launcher registration/fingerprint/discovery/resolver tests, but
+does not cover the UI direct-registration fixture. The current tracked
+diff SHA-256 still matches the failed row 7 snapshot above. The UI test
+at setup/first_run_tests.rs:343–382 builds a synthetic candidate with
+`source_root = /synthetic/AdjacentMinecraft` via the helper at lines
+36–58 and replaces only `resource_directory`. The registration call at
+catalog/registration.rs:108 reaches `GameCandidate::verify_review` in
+game_import.rs:178–197; it returns Changed if either offered root cannot
+canonicalize to the actual resource root, before verifying the chain.
+Route the fixture to the registration owner: offer the candidate from
+real discovery against the existing temporary source, then preserve the
+original Saved/library assertions. Do not relax the production review.
+No out-of-scope fixture/source edits, new watcher, or rerun of this
+unchanged snapshot; the macOS rebuild and AX check stay gated.
+
+Authorized fixture repair and final verification
+The original rejection occurred at the offered-root check, before chain
+verification; the fabricated candidate also had only a bare Direct ID.
+Only the authorized fixture setup and outcome key changed. It now discovers
+the same temporary source, asserts one importable Reviewed candidate, and
+uses its discovered ID. The Saved, catalog count/path, and Locations
+assertions remain unchanged.
+mon_X41XACJ88SH9NWPA, all exit 0 on HEAD
+04e1477e3192c7d7ce0cbf850025284140461d0b, tracked diff SHA-256
+ad81df2f1d41b441bb44d45d8cc9c25635b859985bc775baca1cd51c9062165f
+before and after:
+  cargo test --locked -p block-ui --lib first_run_tests::direct_registration_keeps_the_new_game_library_default -- --exact --nocapture — 1/1.
+  cargo test --locked -p block-ui --lib first_run_tests — 45/45.
+  cargo test --locked -p block-ui --lib game_wizard — 63/63.
+  cargo build --locked -p block-app --bin block — succeeded.
+All ten pre-existing first-run hunk bodies still match byte-for-byte, as does
+the protected locale file. Scoped diff check clean; index empty.
+
+mon_8FT4KTSE60HT6MRA launched ordinary `target/debug/block --data-dir
+/private/tmp/b-r7qa.MmAfqlS5`, PID 72061, executable SHA-256
+85bf8338259a856cde9aac99c502a6aea3bde4e85dcb8daec549af63f29ab457.
+Verified canonical [storage] library and cache beneath the QA root before
+input. Cua Driver listed window 7075, title "Block · Set up Block", 360×720
+at (1100,360). Targeted `get_window_state` for Game with screenshot disabled
+returned `degraded_reason: screen_locked`, zero AX elements, and refused
+accessibility/pointer/keyboard routes. No AX action was sent; native fixed
+preset and its save are unverified on this binary. Independently parsed the
+isolated data: same canonical library, zero instances and empty recents.
+No capture or workaround attempted. Watcher exit 0 indicates orderly teardown,
+not native QA success. Independently verified build root
+/tmp/block-row7.ojfJWaZN and QA root /private/tmp/b-r7qa.MmAfqlS5 absent,
+and PIDs 71874, 71963, 71966, 71969, 72059, 72060, 72061 gone.
+
+Attempt 2 — gate findings, verification paused at row 2 checkpoint
+Read the full task-7-gate.md. Before edits, tracked diff SHA-256
+db03dec3c58ebcff1929f7083ad47983d0a90f96ce005255f67476591d9171ea,
+empty index. Additional caller/fixture files reported before editing:
+install/neoforge_tests.rs, controls/select_catalog_tests.rs and
+runtime/scenarios.rs. Row 1 coordination sent through orchestration:
+delivery afcd6d3e-90da-4d8b-ae86-6abade4014d2. No row 1 production changes.
+
+Red monitor mon_Z10A01DNYC709GNT:
+  Locked Forge suite 9 passed / 2 failed, exit 101: the lone preview
+  acquired Latest, and order was beta.9, beta.10, final.
+  Locked Fabric/Quilt evidence case 0/1, exit 101: absent and false
+  both serialized as false.
+  Locked Forge wizard search/restore case 0/1, exit 101: accepted badge
+  missing after restoring the checkpoint and reopening during refresh.
+  Locked import-recents case 0/1, exit 101: both intended successes
+  failed with “No discovery snapshot for this selection”, actual 0 vs 2.
+The red monitor exited 0 after deliberately collecting all four command
+statuses; that is not a green suite.
+
+In-scope fixes: optional stability travels through provider, wizard and pack
+rendering; unknown has no status, explicit false can display Preview.
+Forge promotion fallback accepts only the evidenced historical aliases
+(1.8.9/1.8.9 and 1.7.2/mc172). Final ranks above same-base numeric
+prereleases; unknown suffixes remain unlabelled. Accepted promotions now
+travel with the catalog through checkpoints while response acceptance
+still checks request generation, game and loader. Engine success fixtures
+for the import batch and registered-instance edit now use actual reviewed
+discovery; the batch matches successes by discovered IDs. Its reopened
+catalog, source/path/ownership/pending target, failures, and unchanged
+preferences assertions remain.
+
+Initial post-fix provider receipt, mon_66CGTCMDEQ7Y8VAV, tracked diff
+3c1acf20ac06234ec6b0cab2d0734d73f94a94dd47c8b56e27b206c0fa068f8b:
+  cargo test --locked -p block-launcher --lib install::fabric::tests — 12/12, exit 0
+  cargo test --locked -p block-launcher --lib install::forge::tests — 11/11, exit 0
+  cargo test --locked -p block-launcher --lib install::neoforge::tests — 19/19, exit 0
+The UI command then caught a test-only missing Path type import; qualified
+it in the engine fixture before rerun. No UI green claim on this attempt.
+mon_3Y95HSG99F1SY17D, tracked diff
+691e274a7aed1510160d27801404825a419995df60fcb5dfcad52e73754d4eec:
+  `cargo test --locked -p block-launcher --lib install::fabric::tests`
+  exit 101 before tests, E0583 at block-launcher/src/modpack/archive.rs:17:
+  file not found for module `overlay_review`.
+Independent UI entry, mon_R435TV5VB5ETBM23:
+  `cargo test --locked -p block-ui --lib game_wizard` exit 101, same E0583
+  compiling the normal launcher dependency. Remaining UI suites pending.
+Row 2 checkpoint requested by orchestration; no edits to its launcher
+files, no new watcher, no native input/capture or permission change.
+
+Scoped `git diff --check` clean. Attempt 2 did not change the protected
+first-run or locale paths. Independently confirmed no entry/symlink at
+/tmp/block-row7.jrdsvX6P, /tmp/block-row7.6lYCez7m,
+/tmp/block-row7.MqFO5oxS or /tmp/block-row7.fCf2R7yI; PIDs 78651,
+78654, 78657, 78739, 84270, 84273, 84276, 84393, 84510, 84598 absent.
+No remote access or Git writes.
+
+Coordination check (read only): the previously missing
+`crates/block-launcher/src/modpack/archive/overlay_review.rs` is now present
+in the existing checkout. No row 2 build-ready evidence was found in the
+shared evidence directory on this check. File presence is not a successful
+build. Per orchestration, no test or watcher was restarted; the locked
+provider, wizard, first-run and engine registration verification remains
+queued for the coordinated rerun.
+
+Attempt 2 — coordinated verification complete
+Row 2's explicit handoff cited the locked launcher check and 79/79 modpack
+tests in task-2-archive-claim.md. First coordinated run mon_C4BZVSXNNFDQFG0A:
+providers passed 12/11/19; wizard exit 101, 62/63. The older Fabric UI
+fixture delivered unsorted builds after sorting moved to the provider.
+Corrected only the fixture order to match the provider contract; its
+newest-stable selection and cancelled-response assertions are unchanged.
+
+Final mon_SA85JKX5VSP6QE1K and selector mon_MF15S0D4Y9P3706Q exited 0.
+HEAD 04e1477e3192c7d7ce0cbf850025284140461d0b; tracked diff SHA-256
+f8e219d7c8ebe1dba4a150a006146124fef4fc022e2fe003de8de25c5c32eede
+matched before/after the final suite and after the selector check.
+  cargo test --locked -p block-launcher --lib install::fabric::tests — 12/12
+  cargo test --locked -p block-launcher --lib install::forge::tests — 11/11
+  cargo test --locked -p block-launcher --lib install::neoforge::tests — 19/19
+  cargo test --locked -p block-ui --lib game_wizard — 63/63 twice
+  cargo test --locked -p block-ui --lib first_run_tests — 45/45
+  cargo test --locked -p block-ui --lib modpack_import — 60/60
+  cargo test --locked -p block-ui --lib long_loader_build_list_scrolls_and_chooses_its_last_build — 1/1
+The zero-match `select_catalog_tests` filter is not counted.
+Each of these `cargo test --locked -p block-ui --lib engine::tests::<name>
+-- --exact` invocations ran 1/1, exit 0:
+  game_wizard_imports_commit_independently_without_changing_recent_versions
+  registered_instance_edit_preserves_extras_account_and_selected_location
+  registration_save_failure_preserves_unsupported_catalog_and_source
+  invalid_or_cancelled_registration_preserves_source_and_catalog
+
+Observed via assertions: two successful reviewed imports reopened as
+Registered with canonical source/game paths and Pending existing targets;
+two rejections remained rejections, source bytes stayed unchanged, and
+reloaded recent preferences stayed ["1.21.4"]. Registered-instance edit
+preserved its registered source and asserted the saved configuration.
+Unsupported-catalog, invalid and cancelled paths preserved source and catalog.
+Wizard tests covered parsed releaseTime, separate Forge statuses under
+search, accepted badges after cancel/restore despite an obsolete refresh,
+and recents reload/deduplication/fourth-success eviction. First-run preset
+assertions passed even with a different or unavailable official catalog.
+
+Protected hunk bodies matched the original five in each first-run file;
+protected locale bytes unchanged. Scoped diff check clean; index empty.
+Independently found no entry or symlink at /tmp/block-row7.imjFhmsG,
+/tmp/block-row7.nA5tVUa3 or /tmp/block-row7.vC1ZvdvX and no PID among
+85408, 85411, 85414, 85531, 86019, 86022, 86025, 86142, 86192, 86195,
+86198, 86201, 86215, 86218, 86221, 86225, 86310.
+No archive edits, Git writes, separate checkout, or remote access. Per
+explicit handoff no desktop/capture retry; the unanswered unlock and prior
+capture refusal remain separate from the successful locked verification.
+
+Attempt 2 current-binary receipt (build only): mon_DQNN3MDX5G555A4T,
+`cargo build --locked -p block-app --bin block`, exit 0. Tracked diff
+SHA-256 f8e219d7c8ebe1dba4a150a006146124fef4fc022e2fe003de8de25c5c32eede
+matched the final test snapshot before and after. `target/debug/block`
+SHA-256 0ced22b5e7990424bea5d0c9fb10de5ce95d720414acbf1c7a579671dfdd8cea.
+Independently verified /tmp/block-row7.fX5c6vx3 absent (entry and symlink),
+PID 86437 absent, scoped diff check clean and index empty. This executable
+was not launched: the explicit no-desktop/no-capture retry remains in effect.

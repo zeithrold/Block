@@ -1,0 +1,55 @@
+$ bounded strict SSH "$LINUX_ARM64_SSH" "timeout 24s python3 -u -" << desktop-control-probe
+import pathlib,os,subprocess,tempfile,base64,sys,struct
+uid=os.getuid(); found=[]
+for p in pathlib.Path('/proc').iterdir():
+ if not p.name.isdecimal(): continue
+ try:
+  if p.stat().st_uid!=uid or (p/'comm').read_text().strip()!='Xwayland': continue
+  a=(p/'cmdline').read_bytes().decode().split('\0'); display=next(x for x in a if x.startswith(':') and x[1:].isdigit()); auth=a[a.index('-auth')+1]
+  found.append((display,auth))
+ except (FileNotFoundError,PermissionError,ProcessLookupError): continue
+assert len(found)==1
+runtime=f'/run/user/{uid}'; sockets=[p.name for p in pathlib.Path(runtime).glob('wayland-*') if p.is_socket()]; assert len(sockets)==1
+assert pathlib.Path(runtime+'/bus').is_socket()
+e={k:os.environ[k] for k in ('HOME','PATH','USER','LANG') if k in os.environ}
+e.update(DISPLAY=found[0][0],XAUTHORITY=found[0][1],XDG_RUNTIME_DIR=runtime,WAYLAND_DISPLAY=sockets[0],DBUS_SESSION_BUS_ADDRESS='unix:path='+runtime+'/bus',XDG_SESSION_TYPE='wayland')
+def tool(args,limit=4):
+ print('+', ' '.join(args),flush=True)
+ return subprocess.run(args,env=e,timeout=limit,text=True,capture_output=True)
+prior=tool(['xdotool','getactivewindow']).stdout.strip(); title='Block Row 7 QA control probe st_01a220ba'
+with tempfile.TemporaryDirectory(prefix='block-r7-control-',dir='/dev/shm') as tmp:
+ p=subprocess.Popen(['xmessage','-title',title,'-center','-buttons','Continue:42','-default','Continue','Synthetic control probe — no Block data'],env=e,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ print('owned_probe_pid',p.pid,flush=True)
+ try:
+  r=tool(['xdotool','search','--sync','--onlyvisible','--name','^'+title+'$']); assert r.returncode==0; id,=r.stdout.split(); assert id.isdecimal()
+  assert tool(['xdotool','windowactivate','--sync',id]).returncode==0
+  assert tool(['xdotool','getactivewindow']).stdout.strip()==id
+  out=tmp+'/probe.png'; e['QT_QPA_PLATFORM']='wayland'; r=tool(['spectacle','-b','-n','-a','-e','-S','-o',out],limit=7)
+  print('spectacle_exit',r.returncode,'diagnostic',r.stderr.strip(),flush=True)
+  assert r.returncode==0 and pathlib.Path(out).is_file(), 'approved capture did not return a file; no alternate route'
+  png=pathlib.Path(out).read_bytes(); assert png[:8]==bytes.fromhex('89504e470d0a1a0a'); w,h=struct.unpack('>II',png[16:24]); assert 40<=w<=700 and 20<=h<=240,(w,h)
+  print('png_dimensions',w,h,flush=True); print('PROBE_PNG='+base64.b64encode(png).decode(),flush=True)
+  assert tool(['xdotool','getactivewindow']).stdout.strip()==id
+  assert tool(['xdotool','key','Return']).returncode==0
+  code=p.wait(timeout=3); print('xmessage_exit',code,flush=True); assert code==42
+ finally:
+  if p.poll() is None:
+   p.terminate(); p.wait(timeout=3)
+  print('probe_reaped',p.poll(),flush=True)
+print('owned_tmp_absent',not pathlib.Path(tmp).exists(),flush=True)
+
++ xdotool getactivewindow
+owned_probe_pid 26623
++ xdotool search --sync --onlyvisible --name ^Block Row 7 QA control probe st_01a220ba$
++ xdotool windowactivate --sync 29360164
++ xdotool getactivewindow
++ spectacle -b -n -a -e -S -o /dev/shm/block-r7-control-tu0ej44w/probe.png
+spectacle_exit 0 diagnostic "applications.menu"  not found in  QList("/etc/xdg/menus")
+png_dimensions 319 54
+local_png .omo/evidence/add-game-native-parity/task-7-linux-arm64-attempt-2-control-probe.png 1345
++ xdotool getactivewindow
++ xdotool key Return
+xmessage_exit 42
+probe_reaped 42
+owned_tmp_absent True
+ssh_exit=0

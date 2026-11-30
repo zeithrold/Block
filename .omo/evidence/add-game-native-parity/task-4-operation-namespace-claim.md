@@ -1,0 +1,41 @@
+# Row 4 private operation namespace — decision required, 2026-11-28
+
+**Disposition: do not approve production provisioning.** No product source or tests changed. The only retained write is this receipt. A fixed name such as `<data-root>/.block-operations-v1` works as an address; it does not establish exclusive ownership. The question is whether **first provisioning may require no other storage lease holders**, including the caller's own open Library.
+
+## What makes this a product decision
+
+- `persistence/storage.rs::{acquire,lock,apply}` (under `crates/block-launcher/src`): `acquire` takes a shared `storage.lock` and returns resolved locations. `apply` takes it exclusively before loading settings or enumerating moves. `Library::with_options` retains the shared lease **and the resolved locations**, not a live view.
+- Not every storage change is a relocation. `crates/block-ui/src/setup/setup_storage.rs::save_game_parent` takes a **shared** lease, loads, validates and saves `Locations`. First-run initialization and the library-location editor call it. It takes no `catalog.lock`. `Locations::save` replaces the storage section without invalidating outstanding `StorageUse`s. The statement in `docs/config-storage.md` that the data-root lease serializes config writers is not a valid assumption for this route.
+- `Catalog::transaction` serializes catalog membership via exclusive `catalog.lock`, not setup saves. `Library::create_pack` uses its previously leased library to create its parent and per-ID lock, stage, and publish **before** `create_pack_instance` enters that transaction. A fresh snapshot plus shared storage lease therefore does not rule out an older ordinary writer pointing at the prospective private directory. Repeating the snapshot or taking only a new namespace lock does not fix this.
+- Do not add an unconditional rejection in `Locations::validate`, `StorageUse::validate_game_location` or the whole-snapshot validation loop. Existing installations can validly name the proposed directory; such a change could block ordinary acquire or unrelated catalog updates. The default cache equals the data root: compare the actual default cache subtrees, not the root as a blanket exclusion. Custom cache, library, and **both** instance directories need bidirectional overlap checks, including nonexisting tails and filesystem aliases. A dangling or ambiguous alias is not proof of separation.
+- `apply`, `recover`, and `finish_cleanup` have separate journal and explicit-retention contracts. An unresolved or retained migration can refer to paths outside the current catalog and location pair. Fail closed for batch provisioning rather than treating its lease as authorization to resolve a journal, copy, or remove anything.
+
+## Choices
+
+1. **Recommend a one-time idle-storage claim.** Before opening a Library, try the existing exclusive storage lock, then inspect the catalog under `catalog.lock`; report busy to **batch only** if another holder exists. No stopping a game or upgrading one's own shared lock. Require a previously absent, unaliased destination; no adoption, even of an empty directory. Subsequent path selections must protect a proven claim before side effects, without retroactively rejecting existing games. This is a first-creation rule only: a previously existing directory, plausible marker, or name must not become reopen authority by default. Define and independently test any durable ownership witness before reuse. No operation copy or long-running work under either lock.
+2. **Permit first use alongside unrelated active libraries.** Change the shared storage-writer contract, not just the batch reader. Serialize setup/default-location changes with validation and first creation, and account for the paths that already-open Libraries can still use before catalog insertion. This extends beyond one namespace helper; simply routing `save_game_parent` through `catalog.lock` does not retire old leases. It avoids an idle requirement but changes ordinary path-selection/admission coordination.
+
+Neither design authorizes use of a pre-existing player directory or a new relocation/recovery path. A read-only preflight can report conflicts under today's locks; it cannot deliver the requested provisioning guarantee. No production edits pending the availability decision.
+
+## Disposable evidence for the independent gate
+
+On macOS 27.0.1 arm64, a standalone caller linked to a fresh normal `block-launcher` build. No copied Block source, injected lock failures, GUI, real game data, or execution of an import. Repeat the following in distinct empty temporary roots, once with default locations and once with sibling custom library/cache:
+
+| Actual action and observation | What it distinguishes |
+|---|---|
+| `storage::apply` initial locations; `storage::acquire`; `Catalog::create_instance` with no custom path. The resource path was under the expected library. Wrote synthetic world bytes, captured the complete `block.toml`, then called `apply` with the original settings while retaining the lease. | Existing exclusive path returned `Storage is busy`; settings and world bytes compared equal. An uncontended ordinary game succeeded in each layout. |
+| While retaining that lease, replay setup's public `acquire → Locations::load → set library → validate → save`, selecting the proposed path. Acquire a second lease; use the same setup sequence to restore the original library; acquire again. | The second lease still named the private candidate; the newest lease named the ordinary library. The candidate directory did **not** exist and the real catalog contained just the ordinary member. No filesystem interleaving or external attacker needed. |
+| Create another ordinary member with its resource and game at the proposed pathname. Write synthetic save bytes. Validate a proposed library below a symlink to that member, with a missing final component. | Both members remained in the catalog; the save was readable and unchanged. The alias resolved to the legacy root plus the missing tail without materializing it. Existing-path rejection needs a batch decision, not a global ban. |
+
+These are baseline experiments, **not passing tests for a new reservation**. No namespace was provisioned. No authenticated reopen, cross-platform alias handling, simultaneous first creators, reservation of prospective selections, writer, publication, capacity or restart acceptance is claimed.
+
+## Verification, lineage and cleanup
+
+Fresh private target and fixture `TMPDIR`; Cargo/rustc 1.99.0, `CARGO_NET_OFFLINE=true`, `CARGO_PROFILE_TEST_DEBUG=0`. Commands in the existing checkout:
+
+- `cargo test --locked --offline -p block-launcher --lib storage::tests:: -- --test-threads=1`: 17 passed (15 location/storage tests, 2 session-host storage tests).
+- Same command with `catalog::storage::fence::tests::`: 4 passed; the fixture remains test-only and unchanged.
+- `cargo check --locked --offline -p block-launcher --lib`, `cargo clippy --locked --offline -p block-launcher --lib -- -D warnings`, and `cargo build --locked --offline -p block-launcher --lib`: passed. The standalone caller linked the resulting rlib with `rustc --edition 2024`, exited 0 on both layouts. Not a workspace or other-platform run.
+- `GIT_MASTER=1 git rev-parse HEAD`: `4b3b845fc7da39ed162ef666538d3b10784df395` on `main`. Existing dirty tracked diff (`GIT_MASTER=1 git diff --binary | shasum -a 256`) before/after: `cb342d67111cc26077f0299101922c2bdde0ab64fe11ff6ad2c196246e5f061d`. Staged diff empty. No extra checkout, Git writes or remote access.
+- Read the full recovery contract (`f82353de68fa627b66e7957faa2173a53f987bc02545fc4cc5f5dcc961719342`), catalog-fence gate (`6c3d2b9a8d9e3dd646f6f87e4a4e458bd491c363f152561e0f63b4ae1330d424`) and `docs/config-storage.md`. The four existing reverse patch SHA-256s and `Cargo.lock` matched the catalog-fence gate. No new source layer to reverse; did not replay the predecessor's patches or change its inputs.
+- Verified PID 18985 was `/usr/bin/caffeinate -i -t 3600` and held `PreventUserIdleSystemSleep`; released only its owned session. `ps -p 18985` returned 1 with no row; `pmset -g assertions` succeeded with no assertion for that PID. Removed and verified absent `/private/tmp/block-namespace-check-jh0bw1eh` (build, logs, standalone probe, disposable fixtures).

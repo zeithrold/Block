@@ -1,0 +1,16 @@
+# Add Game native QA — read-only host preflight
+
+Date: 2026-11-28. Scope: workspace and desktop prerequisites for later native checks of the reviewed Add Game behavior, not native acceptance.
+
+| Named QA host | Access and platform | Existing documented checkout | Read-only desktop prerequisite |
+| --- | --- | --- | --- |
+| Linux ARM64 | `passed`: `LINUX_ARM64_SSH`, remote exit 0; `uname` reported Linux/aarch64. | `passed`: `~/block-test-src` is the Git root. HEAD `31ec17b848c7f1605c8a28f2883c2ac18fea90fa`, clean. The live result supersedes the initial rebuilt-VM inventory's “no project checkout” observation. | `passed` for the session signal only: `loginctl` reported an active, local Wayland/X11 session. Display access by Block, graphics and app launch were not verified. |
+| Windows AMD64 | `passed`: `WINDOWS_AMD64_SSH`, remote exit 0; PowerShell's native architecture environment reported AMD64. The named entry is also listed in the platform guide's checkout table, although the detailed inventory places its older notes under “Retired host inventory.” This probe establishes the live endpoint result, not a change to that inventory classification. | `passed`: `D:/block-test-src` is the Git root. HEAD `31ec17b848c7f1605c8a28f2883c2ac18fea90fa`, clean. The historical `D:/block-src` was not needed and was not checked. | `unknown`: `query session` did not establish an active console or RDP session from this SSH context. This is not evidence that no interactive desktop exists. |
+
+The approved relay inventory returned no matching enrollment for either target. Each documented SSH entry was tried once in batch mode with strict host-key verification, no key updates or forwarding, and bounded connection and command time. Only platform, checkout, HEAD, status and reduced desktop signals were retained. Git ran with `GIT_MASTER=1`, `GIT_OPTIONAL_LOCKS=0`, and `core.fsmonitor=false`. The probes checked the Git root and `rev-parse --verify HEAD`, and reduced `status --porcelain --untracked-files=all` to clean/dirty without reporting filenames. Clean refers to tracked and untracked changes reported by Git, not ignored files or checkout occupancy.
+
+## Later no-push source snapshot
+
+**Conditionally feasible on both hosts:** authenticated access and a clean existing build checkout were established on each. The October 24, 2026 source-access authorization in `docs/next-tasks.md` permits a source snapshot containing the reviewed patch, including uncommitted changes; `docs/test-platforms.md` requires reuse of the existing checkout. This is separate from the documented Git push route. Before a later snapshot, confirm the checkout is still clean, idle and writable through the approved route. Preserve unrelated work and ignored data, exclude `.env`, credentials, Git metadata, player data and `target/`, and record the source commit, patch/snapshot and actual executable used. Neither transfer capability nor write permission was exercised. The common remote HEAD is not evidence that the reviewed source or executable is present.
+
+Source transfer, checkout modification, Git fetch/push, builds, service installation, GUI interaction/capture and Add Game native checks: `not_run`. No remote files were created. No native acceptance claim.

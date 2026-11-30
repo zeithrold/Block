@@ -1,0 +1,403 @@
+$ GIT_MASTER=1 git rev-parse --verify HEAD
+4b3b845fc7da39ed162ef666538d3b10784df395
+$ GIT_MASTER=1 git status --porcelain=v1 --untracked-files=all
+ M .omo/plans/add-game-native-parity.md
+ M AGENTS.md
+ M crates/block-launcher/src/catalog/creation.rs
+ M crates/block-launcher/src/catalog/storage.rs
+ M crates/block-launcher/src/game_import.rs
+ M crates/block-launcher/src/game_import/chain.rs
+ M crates/block-launcher/src/game_import/classification.rs
+ M crates/block-launcher/src/install/fabric.rs
+ M crates/block-launcher/src/install/forge.rs
+ M crates/block-launcher/src/install/forge_tests.rs
+ M crates/block-launcher/src/install/neoforge.rs
+ M crates/block-launcher/src/install/neoforge_tests.rs
+ M crates/block-launcher/src/library.rs
+ M crates/block-launcher/src/library/pack_tests.rs
+ M crates/block-launcher/src/modpack/archive.rs
+ M crates/block-launcher/src/modpack/archive/overlay_review.rs
+ M crates/block-launcher/src/modpack/archive/tests.rs
+ M crates/block-launcher/src/modpack/curseforge.rs
+ M crates/block-launcher/src/modpack/descriptor.rs
+ M crates/block-launcher/src/modpack/mod.rs
+ M crates/block-launcher/src/modpack/mrpack.rs
+ M crates/block-launcher/src/modpack/plain.rs
+ M crates/block-launcher/src/modpack/prism.rs
+ M crates/block-launcher/src/persistence/storage.rs
+ M crates/block-ui/locales/settings.json
+ M crates/block-ui/locales/wizard.json
+ M crates/block-ui/src/controls/action_list.rs
+ M crates/block-ui/src/controls/select_catalog_tests.rs
+ M crates/block-ui/src/games/game_wizard.rs
+ M crates/block-ui/src/games/game_wizard_tests.rs
+ M crates/block-ui/src/games/import_games.rs
+ M crates/block-ui/src/games/modpack_import.rs
+ M crates/block-ui/src/navigation/actions.rs
+ M crates/block-ui/src/navigation/navigation.rs
+ M crates/block-ui/src/navigation/navigation_tests.rs
+ M crates/block-ui/src/navigation/page_host.rs
+ M crates/block-ui/src/navigation/shell.rs
+ M crates/block-ui/src/overlays/drawer.rs
+ M crates/block-ui/src/overlays/drawer_tests.rs
+ M crates/block-ui/src/overlays/overlays.rs
+ M crates/block-ui/src/runtime/engine.rs
+ M crates/block-ui/src/runtime/interaction_tests.rs
+ M crates/block-ui/src/runtime/scenarios.rs
+ M crates/block-ui/src/settings/appearance.rs
+ M crates/block-ui/src/setup/first_run.rs
+ M crates/block-ui/src/setup/first_run_tests.rs
+ M docs/action-menu-list-delivery.md
+ M docs/next-tasks.md
+ M docs/test-platforms.md
+?? .agents/skills/banner-design/SKILL.md
+?? .agents/skills/banner-design/references/banner-sizes-and-styles.md
+?? .agents/skills/brand/SKILL.md
+?? .agents/skills/brand/references/approval-checklist.md
+?? .agents/skills/brand/references/asset-organization.md
+?? .agents/skills/brand/references/brand-guideline-template.md
+?? .agents/skills/brand/references/color-palette-management.md
+?? .agents/skills/brand/references/consistency-checklist.md
+?? .agents/skills/brand/references/logo-usage-rules.md
+?? .agents/skills/brand/references/messaging-framework.md
+?? .agents/skills/brand/references/typography-specifications.md
+?? .agents/skills/brand/references/update.md
+?? .agents/skills/brand/references/visual-identity.md
+?? .agents/skills/brand/references/voice-framework.md
+?? .agents/skills/brand/scripts/extract-colors.cjs
+?? .agents/skills/brand/scripts/inject-brand-context.cjs
+?? .agents/skills/brand/scripts/sync-brand-to-tokens.cjs
+?? .agents/skills/brand/scripts/tests/test_sync_brand_to_tokens.py
+?? .agents/skills/brand/scripts/validate-asset.cjs
+?? .agents/skills/brand/templates/brand-guidelines-starter.md
+?? .agents/skills/design-system/SKILL.md
+?? .agents/skills/design-system/data/slide-backgrounds.csv
+?? .agents/skills/design-system/data/slide-charts.csv
+?? .agents/skills/design-system/data/slide-color-logic.csv
+?? .agents/skills/design-system/data/slide-copy.csv
+?? .agents/skills/design-system/data/slide-layout-logic.csv
+?? .agents/skills/design-system/data/slide-layouts.csv
+?? .agents/skills/design-system/data/slide-strategies.csv
+?? .agents/skills/design-system/data/slide-typography.csv
+?? .agents/skills/design-system/references/component-specs.md
+?? .agents/skills/design-system/references/component-tokens.md
+?? .agents/skills/design-system/references/primitive-tokens.md
+?? .agents/skills/design-system/references/semantic-tokens.md
+?? .agents/skills/design-system/references/states-and-variants.md
+?? .agents/skills/design-system/references/tailwind-integration.md
+?? .agents/skills/design-system/references/token-architecture.md
+?? .agents/skills/design-system/scripts/embed-tokens.cjs
+?? .agents/skills/design-system/scripts/fetch-background.py
+?? .agents/skills/design-system/scripts/generate-slide.py
+?? .agents/skills/design-system/scripts/generate-tokens.cjs
+?? .agents/skills/design-system/scripts/html-token-validator.py
+?? .agents/skills/design-system/scripts/search-slides.py
+?? .agents/skills/design-system/scripts/slide-token-validator.py
+?? .agents/skills/design-system/scripts/slide_search_core.py
+?? .agents/skills/design-system/scripts/tests/test_validate_tokens.py
+?? .agents/skills/design-system/scripts/validate-tokens.cjs
+?? .agents/skills/design-system/templates/design-tokens-starter.json
+?? .agents/skills/design/SKILL.md
+?? .agents/skills/design/data/cip/deliverables.csv
+?? .agents/skills/design/data/cip/industries.csv
+?? .agents/skills/design/data/cip/mockup-contexts.csv
+?? .agents/skills/design/data/cip/styles.csv
+?? .agents/skills/design/data/icon/styles.csv
+?? .agents/skills/design/data/logo/colors.csv
+?? .agents/skills/design/data/logo/industries.csv
+?? .agents/skills/design/data/logo/styles.csv
+?? .agents/skills/design/references/banner-sizes-and-styles.md
+?? .agents/skills/design/references/cip-deliverable-guide.md
+?? .agents/skills/design/references/cip-design.md
+?? .agents/skills/design/references/cip-prompt-engineering.md
+?? .agents/skills/design/references/cip-style-guide.md
+?? .agents/skills/design/references/design-routing.md
+?? .agents/skills/design/references/icon-design.md
+?? .agents/skills/design/references/logo-color-psychology.md
+?? .agents/skills/design/references/logo-design.md
+?? .agents/skills/design/references/logo-prompt-engineering.md
+?? .agents/skills/design/references/logo-style-guide.md
+?? .agents/skills/design/references/slides-copywriting-formulas.md
+?? .agents/skills/design/references/slides-create.md
+?? .agents/skills/design/references/slides-html-template.md
+?? .agents/skills/design/references/slides-layout-patterns.md
+?? .agents/skills/design/references/slides-strategies.md
+?? .agents/skills/design/references/slides.md
+?? .agents/skills/design/references/social-photos-design.md
+?? .agents/skills/design/scripts/cip/core.py
+?? .agents/skills/design/scripts/cip/generate.py
+?? .agents/skills/design/scripts/cip/render-html.py
+?? .agents/skills/design/scripts/cip/search.py
+?? .agents/skills/design/scripts/icon/generate.py
+?? .agents/skills/design/scripts/logo/core.py
+?? .agents/skills/design/scripts/logo/generate.py
+?? .agents/skills/design/scripts/logo/search.py
+?? .agents/skills/slides/SKILL.md
+?? .agents/skills/slides/references/copywriting-formulas.md
+?? .agents/skills/slides/references/create.md
+?? .agents/skills/slides/references/html-template.md
+?? .agents/skills/slides/references/layout-patterns.md
+?? .agents/skills/slides/references/slide-strategies.md
+?? .agents/skills/ui-styling/LICENSE.txt
+?? .agents/skills/ui-styling/SKILL.md
+?? .agents/skills/ui-styling/references/canvas-design-system.md
+?? .agents/skills/ui-styling/references/shadcn-accessibility.md
+?? .agents/skills/ui-styling/references/shadcn-components.md
+?? .agents/skills/ui-styling/references/shadcn-theming.md
+?? .agents/skills/ui-styling/references/tailwind-customization.md
+?? .agents/skills/ui-styling/references/tailwind-responsive.md
+?? .agents/skills/ui-styling/references/tailwind-utilities.md
+?? .agents/skills/ui-styling/scripts/requirements.txt
+?? .agents/skills/ui-styling/scripts/shadcn_add.py
+?? .agents/skills/ui-styling/scripts/tailwind_config_gen.py
+?? .agents/skills/ui-styling/scripts/tests/coverage-ui.json
+?? .agents/skills/ui-styling/scripts/tests/requirements.txt
+?? .agents/skills/ui-styling/scripts/tests/test_shadcn_add.py
+?? .agents/skills/ui-styling/scripts/tests/test_tailwind_config_gen.py
+?? .agents/skills/ui-ux-pro-max/SKILL.md
+?? .agents/skills/ui-ux-pro-max/data/app-interface.csv
+?? .agents/skills/ui-ux-pro-max/data/catalog-summary.json
+?? .agents/skills/ui-ux-pro-max/data/charts.csv
+?? .agents/skills/ui-ux-pro-max/data/colors.csv
+?? .agents/skills/ui-ux-pro-max/data/data-provenance.json
+?? .agents/skills/ui-ux-pro-max/data/google-font-licenses.json
+?? .agents/skills/ui-ux-pro-max/data/google-fonts.csv
+?? .agents/skills/ui-ux-pro-max/data/icons.csv
+?? .agents/skills/ui-ux-pro-max/data/landing.csv
+?? .agents/skills/ui-ux-pro-max/data/motion.csv
+?? .agents/skills/ui-ux-pro-max/data/phosphor-icons-upstream.json
+?? .agents/skills/ui-ux-pro-max/data/products.csv
+?? .agents/skills/ui-ux-pro-max/data/react-performance.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/angular.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/astro.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/avalonia.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/flutter.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/html-tailwind.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/javafx.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/jetpack-compose.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/laravel.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/nextjs.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/nuxt-ui.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/nuxtjs.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/react-native.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/react.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/shadcn.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/svelte.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/swiftui.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/threejs.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/uno.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/uwp.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/vue.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/winui.csv
+?? .agents/skills/ui-ux-pro-max/data/stacks/wpf.csv
+?? .agents/skills/ui-ux-pro-max/data/styles.csv
+?? .agents/skills/ui-ux-pro-max/data/typography.csv
+?? .agents/skills/ui-ux-pro-max/data/ui-reasoning.csv
+?? .agents/skills/ui-ux-pro-max/data/ux-guidelines.csv
+?? .agents/skills/ui-ux-pro-max/scripts/core.py
+?? .agents/skills/ui-ux-pro-max/scripts/design_system.py
+?? .agents/skills/ui-ux-pro-max/scripts/reasoning_contract.py
+?? .agents/skills/ui-ux-pro-max/scripts/search.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/google-api.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/google-catalog.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/google-existing.csv
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/google-metadata.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/google-overrides.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/icons-curated.csv
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/phosphor-core.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/phosphor-package.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/phosphor-react-exports.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/catalogs/phosphor-react-package.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/relevance-baseline.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/relevance-cases.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/fixtures/relevance-thresholds.json
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_catalog_refresh.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_core.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_core_data_quality.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_data_contracts.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_design_system_mode.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_native_desktop_stack_freshness.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_relevance_evaluator.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_style_taxonomy.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_text_layout_resilience.py
+?? .agents/skills/ui-ux-pro-max/scripts/tests/test_web_stack_freshness.py
+?? .agents/skills/ui-ux-pro-max/scripts/validate_data.py
+?? .omo/archive/external-drop-window-routing.md
+?? .omo/boulder.json
+?? .omo/drafts/add-game-native-api-evidence.json
+?? .omo/drafts/external-drop-window-routing.md
+?? .omo/evidence/add-game-native-parity/native-host-readonly-preflight.md
+?? .omo/evidence/add-game-native-parity/partial-cli.md
+?? .omo/evidence/add-game-native-parity/partial-closeout.md
+?? .omo/evidence/add-game-native-parity/partial-compliance.md
+?? .omo/evidence/add-game-native-parity/partial-diagnostics.md
+?? .omo/evidence/add-game-native-parity/partial-final-gate.md
+?? .omo/evidence/add-game-native-parity/partial-lint.md
+?? .omo/evidence/add-game-native-parity/partial-workspace.md
+?? .omo/evidence/add-game-native-parity/task-1-add-game-native-parity.txt
+?? .omo/evidence/add-game-native-parity/task-1-gate-attempt-2.md
+?? .omo/evidence/add-game-native-parity/task-1-gate.md
+?? .omo/evidence/add-game-native-parity/task-2-archive-claim.md
+?? .omo/evidence/add-game-native-parity/task-2-archive-gate-attempt-2.md
+?? .omo/evidence/add-game-native-parity/task-2-archive-gate-attempt-3.md
+?? .omo/evidence/add-game-native-parity/task-2-archive-gate.md
+?? .omo/evidence/add-game-native-parity/task-2-archive-repair-attempt-3.md
+?? .omo/evidence/add-game-native-parity/task-2-archive-repair.md
+?? .omo/evidence/add-game-native-parity/task-2-directory-claim.md
+?? .omo/evidence/add-game-native-parity/task-2-directory-gate.md
+?? .omo/evidence/add-game-native-parity/task-2-directory-repair.md
+?? .omo/evidence/add-game-native-parity/task-2-legacy-reopen-contract.md
+?? .omo/evidence/add-game-native-parity/task-2-local-commit.md
+?? .omo/evidence/add-game-native-parity/task-2-reentry-claim.md
+?? .omo/evidence/add-game-native-parity/task-2-reentry-contract.md
+?? .omo/evidence/add-game-native-parity/task-2-reentry-gate.md
+?? .omo/evidence/add-game-native-parity/task-2-reentry-implementation.md
+?? .omo/evidence/add-game-native-parity/task-2-reviewed-manifest-note.md
+?? .omo/evidence/add-game-native-parity/task-2-reviewed-manifest.sha256
+?? .omo/evidence/add-game-native-parity/task-2-unlanded.patch
+?? .omo/evidence/add-game-native-parity/task-2-unlanded.txt
+?? .omo/evidence/add-game-native-parity/task-3-contract.md
+?? .omo/evidence/add-game-native-parity/task-3-implementation.md
+?? .omo/evidence/add-game-native-parity/task-3-independent-gate.md
+?? .omo/evidence/add-game-native-parity/task-3-local-commit-preflight.md
+?? .omo/evidence/add-game-native-parity/task-3-repair-gate.md
+?? .omo/evidence/add-game-native-parity/task-3-repair-reviewed-manifest.sha256
+?? .omo/evidence/add-game-native-parity/task-3-repair.md
+?? .omo/evidence/add-game-native-parity/task-3-reviewed-manifest.sha256
+?? .omo/evidence/add-game-native-parity/task-3-target-evidence-gate.md
+?? .omo/evidence/add-game-native-parity/task-3-target-evidence-repair.md
+?? .omo/evidence/add-game-native-parity/task-3-target-evidence-reviewed-manifest.sha256
+?? .omo/evidence/add-game-native-parity/task-4-bounded-copy-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-bounded-copy-errno-regate.md
+?? .omo/evidence/add-game-native-parity/task-4-bounded-copy-errno-repair.md
+?? .omo/evidence/add-game-native-parity/task-4-bounded-copy-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-catalog-fence-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-catalog-fence-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-catalog-fence-reverse.patch
+?? .omo/evidence/add-game-native-parity/task-4-durable-storage-contract.md
+?? .omo/evidence/add-game-native-parity/task-4-operation-header-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-operation-header-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-operation-namespace-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-operation-namespace-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-operation-namespace-implementation.md
+?? .omo/evidence/add-game-native-parity/task-4-operation-namespace-regate.md
+?? .omo/evidence/add-game-native-parity/task-4-operation-namespace-repair-reverse.patch
+?? .omo/evidence/add-game-native-parity/task-4-operation-namespace-repair.md
+?? .omo/evidence/add-game-native-parity/task-4-output-budget-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-output-budget-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-private-staging-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-private-staging-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-private-staging-reverse.patch
+?? .omo/evidence/add-game-native-parity/task-4-production-review-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-production-review-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-production-review-reverse.patch
+?? .omo/evidence/add-game-native-parity/task-4-profile-evidence-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-profile-evidence-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-profile-evidence-regate.md
+?? .omo/evidence/add-game-native-parity/task-4-profile-evidence-repair.md
+?? .omo/evidence/add-game-native-parity/task-4-profile-members-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-profile-members-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-projection-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-projection-integration-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-projection-integration-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-projection-integration-implementation.md
+?? .omo/evidence/add-game-native-parity/task-4-projection-integration-reverse.patch
+?? .omo/evidence/add-game-native-parity/task-4-published-material-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-published-material-code-review.md
+?? .omo/evidence/add-game-native-parity/task-4-published-material-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-published-material-regate.md
+?? .omo/evidence/add-game-native-parity/task-4-recovery-contract.md
+?? .omo/evidence/add-game-native-parity/task-4-source-association-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-source-association-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-source-association-implementation.md
+?? .omo/evidence/add-game-native-parity/task-4-source-association-regate.md
+?? .omo/evidence/add-game-native-parity/task-4-source-association-repair.md
+?? .omo/evidence/add-game-native-parity/task-4-source-capacity-contract.md
+?? .omo/evidence/add-game-native-parity/task-4-volume-peak-claim.md
+?? .omo/evidence/add-game-native-parity/task-4-volume-peak-gate.md
+?? .omo/evidence/add-game-native-parity/task-4-volume-sampling-claim.md
+?? .omo/evidence/add-game-native-parity/task-7-add-game-native-parity.txt
+?? .omo/evidence/add-game-native-parity/task-7-current-native-qa-preflight.txt
+?? .omo/evidence/add-game-native-parity/task-7-current-native-qa-provenance.txt
+?? .omo/evidence/add-game-native-parity/task-7-current-native-qa.md
+?? .omo/evidence/add-game-native-parity/task-7-gate-attempt-2.md
+?? .omo/evidence/add-game-native-parity/task-7-gate.md
+?? .omo/evidence/add-game-native-parity/task-7-linux-arm64-local-preflight.txt
+?? .omo/evidence/add-game-native-parity/task-7-manual-qa.md
+?? .omo/evidence/add-game-native-parity/task-7-quilt-unknown-rendering-claim.md
+?? .omo/evidence/add-game-native-parity/task-7-quilt-unknown-rendering-code-review.md
+?? .omo/evidence/add-game-native-parity/task-7-quilt-unknown-rendering-gate.md
+?? .omo/evidence/add-game-native-parity/task-8-atomic-drawer-gate.md
+?? .omo/evidence/add-game-native-parity/task-8-drawer-claim.md
+?? .omo/evidence/add-game-native-parity/task-8-java-evidence-contract.md
+?? .omo/evidence/add-game-native-parity/task-8-java-unassessed-claim.md
+?? .omo/evidence/add-game-native-parity/task-8-java-unassessed-gate.md
+?? .omo/evidence/add-game-native-parity/task-8-navigation-atomic-repair.md
+?? .omo/evidence/add-game-native-parity/task-8-navigation-claim.md
+?? .omo/evidence/add-game-native-parity/task-8-navigation-gate.md
+?? .omo/evidence/add-game-native-parity/task-8-navigation-repair.md
+?? .omo/evidence/add-game-native-parity/task-8-quick-details-claim.md
+?? .omo/evidence/add-game-native-parity/task-8-quick-details-code.md
+?? .omo/evidence/add-game-native-parity/task-8-quick-details-gate.md
+?? .omo/evidence/add-game-native-parity/task-8-quick-details-identity-regate.md
+?? .omo/evidence/add-game-native-parity/task-8-selection-claim.md
+?? .omo/evidence/add-game-native-parity/task-8-selection-gate.md
+?? .omo/evidence/add-game-native-parity/wave1-baseline.txt
+?? .omo/ulw-execute/ledger.jsonl
+?? ".senpi/html-pages/\345\257\274\345\205\245\345\256\236\344\276\213\345\215\241\347\211\207\357\274\232\346\225\260\346\215\256\346\250\241\345\274\217\345\205\245\345\217\243\350\256\276\350\256\241\346\217\220\346\241\210-mwbm0cl1.html"
+?? ".senpi/html-pages/\350\231\232\347\272\277\346\226\207\345\255\227\345\205\245\345\217\243\357\274\232\346\225\260\346\215\256\346\250\241\345\274\217\344\270\216\346\270\270\346\210\217\346\225\260\351\207\217-mwbmtkih.html"
+?? ".senpi/html-pages/\351\200\211\346\213\251\345\215\241\347\211\207\344\270\216\350\255\246\345\221\212 \302\267 \344\272\244\344\272\222\350\256\276\350\256\241-mwanrvv5.html"
+?? add-game-prototype.html
+?? crates/block-launcher/src/catalog/storage/fence.rs
+?? crates/block-launcher/src/catalog/storage/fence/tests.rs
+?? crates/block-launcher/src/catalog/storage/fence/tests/write_failure.rs
+?? crates/block-launcher/src/modpack/archive/intake.rs
+?? crates/block-launcher/src/modpack/archive/session.rs
+?? crates/block-launcher/src/modpack/archive/session/staging.rs
+?? crates/block-launcher/src/modpack/archive/session/staging/published_material.rs
+?? crates/block-launcher/src/modpack/archive/session/staging/published_material/tests.rs
+?? crates/block-launcher/src/modpack/archive/session/staging/tests.rs
+?? crates/block-launcher/src/modpack/archive/tests/versions.rs
+?? crates/block-launcher/src/modpack/archive/tests/versions/targets.rs
+?? crates/block-launcher/src/modpack/batch.rs
+?? crates/block-launcher/src/modpack/batch/budget.rs
+?? crates/block-launcher/src/modpack/batch/capacity.rs
+?? crates/block-launcher/src/modpack/batch/copy.rs
+?? crates/block-launcher/src/modpack/batch/operation.rs
+?? crates/block-launcher/src/modpack/batch/profile_evidence.rs
+?? crates/block-launcher/src/modpack/batch/profile_members.rs
+?? crates/block-launcher/src/modpack/batch/projection.rs
+?? crates/block-launcher/src/modpack/batch/projection_tests.rs
+?? crates/block-launcher/src/modpack/batch/source_association.rs
+?? crates/block-launcher/src/modpack/batch/source_association_tests.rs
+?? crates/block-launcher/src/modpack/candidates.rs
+?? crates/block-launcher/src/persistence/operation_namespace.rs
+?? crates/block-launcher/src/persistence/operation_namespace/tests.rs
+?? crates/block-ui/src/games/quick_import.rs
+?? docs/add-game-compatibility-copy-review.md
+$ GIT_MASTER=1 git diff --binary --no-ext-diff --no-textconv HEAD | shasum -a 256
+f0d9778a2fd9547049c0c8958df2fc807867f48f45f74c3bee630107c5fccbda  -
+$ command -v bun; test -n "${OMO_AGENT_TOOLKIT_SDK_ROOT:-}"; test -n "${OMO_BUNSHIN_TS_SDK_ROOT:-}"
+/Users/zeithrold/.local/share/mise/installs/bun/latest/bin/bun
+toolkit_root_present
+relay_root_present
+$ bun -e <agentToolkit.status JS expression>
+currentAttemptDir: undefined
+statusCode: ULW_LOOP_PLAN_MISSING
+toolkit_exit=0
+$ find .omo/evidence/add-game-native-parity -maxdepth 1 -type f \( -name "*row*7*.patch" -o -name "task-7*" \) -print | sort
+.omo/evidence/add-game-native-parity/task-7-add-game-native-parity.txt
+.omo/evidence/add-game-native-parity/task-7-current-native-qa-preflight.txt
+.omo/evidence/add-game-native-parity/task-7-current-native-qa-provenance.txt
+.omo/evidence/add-game-native-parity/task-7-current-native-qa.md
+.omo/evidence/add-game-native-parity/task-7-gate-attempt-2.md
+.omo/evidence/add-game-native-parity/task-7-gate.md
+.omo/evidence/add-game-native-parity/task-7-linux-arm64-local-preflight.txt
+.omo/evidence/add-game-native-parity/task-7-manual-qa.md
+.omo/evidence/add-game-native-parity/task-7-quilt-unknown-rendering-claim.md
+.omo/evidence/add-game-native-parity/task-7-quilt-unknown-rendering-code-review.md
+.omo/evidence/add-game-native-parity/task-7-quilt-unknown-rendering-gate.md
+.omo/evidence/add-game-native-parity/task-7-windows-amd64-desktop-preflight.md
+$ GIT_MASTER=1 git rev-parse --verify HEAD; GIT_MASTER=1 git diff --binary --no-ext-diff --no-textconv HEAD | shasum -a 256
+4b3b845fc7da39ed162ef666538d3b10784df395
+f0d9778a2fd9547049c0c8958df2fc807867f48f45f74c3bee630107c5fccbda  -

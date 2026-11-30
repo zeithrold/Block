@@ -1,0 +1,70 @@
+Add Game native parity — Wave 1 baseline (plan rows 1, 2, 7)
+Date: 2026-11-27
+Host: macOS / arm64 (Darwin); existing local Block checkout only
+Plan: .omo/plans/add-game-native-parity.md
+Branch: main
+HEAD (before and after): 04e1477e3192c7d7ce0cbf850025284140461d0b
+
+Method
+Read AGENTS.md, the full plan and the selected test sources. Ran the three
+locked commands serially in one monitored sequence with Cargo offline, reusing
+the existing shared Cargo target and cache. No reruns, alternate checkouts,
+manual QA, test hosts or remote services. Source was the existing dirty
+checkout, not an isolated clean copy of HEAD.
+
+Observed results, in order (original harness monitor mon_B5H2T01Z1CWHHRPJ)
+
+Row 1: cargo test --locked -p block-launcher --test catalog_registration
+Exit: 0. Ran 5; 5 passed, 0 failed, 0 ignored, 0 filtered out; 0.04s.
+Coverage: direct registration of standalone synthetic manifests; Shared and
+Isolated directory selection, byte-for-byte source preservation, external
+isolated directory preservation on removal, canonical lock identity, missing
+directory not created, and rejection of invalid versions, mismatched paths or
+a failed catalog write.
+Not covered: successful registration of an inheritsFrom chain and rejection
+at registration after parent replacement/removal, a loop, a parent path
+escape, or chain size/depth limits. The invalid child version-ID checks and
+canonical root-alias lock test do not exercise the corresponding parent cases.
+
+Row 2: cargo test --locked -p block-launcher --lib modpack
+Exit: 0. Ran 78; 78 passed, 0 failed, 0 ignored, 195 filtered out; 9.44s.
+Coverage: existing Prism, Modrinth, CurseForge and Plain format gates through
+parser and archive fixtures; broken recognized markers do not fall back to
+Plain; validation of declared pins, paths, digests and required/optional file
+selection; unverified CurseForge ID-only entries block if selected; archive
+source preservation in the overlay/Plain tests; descriptor staging and safe
+initialization/resumption also match this broad filter.
+Not covered: the shared inspection contract across archives and external game
+directories, unknown vs zero vs not applicable, deduplicated resource/mod
+counts and overlay digests for review, or proof-backed author/publication
+identity. Existing parsed manifest/file identity is not publication identity.
+
+Row 7: cargo test --locked -p block-ui --lib game_wizard
+Exit: 0. Ran 60; 60 passed, 0 failed, 0 ignored, 574 filtered out; 0.78s.
+Coverage: version defaults/search/type filtering, picker and draft boundaries,
+loader filtering and preview choice, rejected stale/cancelled responses,
+retry/empty/delisted build handling, and temporary catalog saves/cancellation.
+Many matches are GPUI fixture-based layout, keyboard, localization, OptiFine
+or onboarding tests, not loader catalog contract tests.
+Not covered: persisted recent-three behavior (reload, eviction, and no
+changes from failure/cancel), unordered Quilt catalog ranking, Forge official
+recommended vs latest (including filtering to an older build), provider/API
+mapping, or native desktop interaction. Injected loader responses prove UI
+state handling, not live catalog semantics.
+
+First failure: none. No observed product failure or harness blocker to
+attribute. These are baseline results; no plan row is marked complete.
+
+Teardown and checkout receipt
+Owned temp directory: /tmp/block-wave1.8YHrqBit. TMPDIR pointed there;
+NODE_COMPILE_CACHE and BUN_RUNTIME_TRANSPILER_CACHE_PATH were subordinate
+paths. The EXIT trap emitted temp_removed; an independent check found
+neither a filesystem entry nor a symlink at that path.
+Task-owned caffeinate PIDs: row 1 = 45674, row 2 = 45773, row 7 = 45840.
+Each was launched with -i for its own Cargo command. At command return
+kill -0 failed for each; a post-run ps -p check found all three absent.
+Before the evidence write, read-only Git checks found identical porcelain
+status (190 entries), branch, HEAD and tracked diff SHA-256:
+df3db151a20f1012ee53904ae60255c121a81579e5afff809a678b8e605f4774
+No Git writes or source/test/dependency/config edits. The shared Cargo
+target/cache was not wiped. No raw environment or credential data retained.

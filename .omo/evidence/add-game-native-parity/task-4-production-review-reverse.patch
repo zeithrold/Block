@@ -1,0 +1,820 @@
+--- crates/block-launcher/src/modpack/archive/session.rs
++++ crates/block-launcher/src/modpack/archive/session.rs
+@@ -163,44 +163,13 @@
+ 
+ pub(crate) struct Admitted(Session);
+ 
+-/// Inspect one offer without creating an operation or opening a library.
+-///
+-/// # Errors
+-/// Cancellation, an invalid archive, or incomplete source evidence discards the review.
+-/// Attributable source and output limits remain local to individual version rows.
+-pub fn inspect_batch(
+-    path: &Path,
+-    cancel: &CancellationToken,
+-) -> anyhow::Result<crate::modpack::batch::BatchReview> {
+-    check_cancel(cancel)?;
+-    let source = path.canonicalize()?;
+-    Session::fresh(&source, Offer::fresh(path, None), cancel)?.batch_review(source, cancel)
+-}
+-
+-impl Session {
+-    pub(super) fn batch_review(
+-        mut self,
+-        source: std::path::PathBuf,
+-        cancel: &CancellationToken,
+-    ) -> anyhow::Result<crate::modpack::batch::BatchReview> {
+-        use crate::modpack::batch::{self, BatchReview};
+-        let review = if let Some(first) = self.rows.first() {
+-            let snapshot = batch::Snapshot {
+-                archive: &mut self.archive,
+-                entries: &self.entries,
+-                root: &first.key.root,
+-            };
+-            BatchReview::Versions(batch::plan(snapshot, &self.rows, cancel)?)
+-        } else {
+-            BatchReview::Ordinary(Box::new(overlay_review::review(
+-                source,
+-                &self.inspection,
+-                &self.entries,
+-            )))
+-        };
+-        check_cancel(cancel)?;
+-        Ok(review)
+-    }
++#[cfg(test)]
++#[test]
++fn candidate_projection_uses_admitted_game_data() -> anyhow::Result<()> {
++    crate::modpack::batch::projection_tests::admitted_game_data(|path, cancel| {
++        let session = Session::fresh(path, Offer::fresh(path, None), cancel)?;
++        Ok((session.rows, session.entries))
++    })
+ }
+ 
+ impl Admitted {
+--- crates/block-launcher/src/modpack/archive/tests/versions.rs
++++ crates/block-launcher/src/modpack/archive/tests/versions.rs
+@@ -137,12 +137,6 @@
+         anyhow::bail!("standard pack split into rows");
+     };
+     assert_eq!(review.name, "Synthetic pack");
+-    let crate::modpack::batch::BatchReview::Ordinary(batch) =
+-        crate::modpack::batch::inspect(&path, &Default::default())?
+-    else {
+-        anyhow::bail!("standard pack split into batch plans");
+-    };
+-    assert_eq!(*batch, review);
+     Ok(())
+ }
+ 
+@@ -210,49 +204,3 @@
+     assert!(error.to_string().contains("count exceeds 256"));
+     Ok(())
+ }
+-
+-#[test]
+-fn batch_review_keeps_admitted_profiles_after_offer_replacement() -> anyhow::Result<()> {
+-    use super::super::{Offer, session::Session};
+-    use crate::modpack::batch::{self, BatchReview, GameSource};
+-    use tokio_util::sync::CancellationToken;
+-    let dir = tempfile::tempdir()?;
+-    let path = dir.path().join("Garden.zip");
+-    let cancel = CancellationToken::new();
+-    pack(
+-        &path,
+-        &[
+-            BASE,
+-            ("Game/mods/common.jar", b"inert"),
+-            ("Game/versions/1.20.1/options.txt", b"local"),
+-            (
+-                "Game/launcher_profiles_microsoft_store.json",
+-                br#"{"profiles":{"game":{"lastVersionId":"1.20.1","gameDir":"versions/1.20.1"}}}"#,
+-            ),
+-        ],
+-    )?;
+-    let session = Session::fresh(&path, Offer::fresh(&path, None), &cancel)?;
+-    // A new ordinary offer at the same path must not supply evidence for this session.
+-    fs::rename(&path, dir.path().join("original.zip"))?;
+-    pack(&path, &[("options.txt", b"replacement")])?;
+-    let BatchReview::Versions(plans) = session.batch_review(path.clone(), &cancel)? else {
+-        anyhow::bail!("lost admitted version");
+-    };
+-    let mut rows = plans.rows().values();
+-    let plan = rows
+-        .next()
+-        .context("lost admitted version")?
+-        .as_ref()
+-        .unwrap();
+-    assert!(rows.next().is_none());
+-    assert_eq!(plan.source, GameSource::VersionDirectory);
+-    assert!(
+-        matches!(&plan.target, CandidateTarget::Ready { minecraft, loader: None } if minecraft == "1.20.1")
+-    );
+-    assert_eq!(plan.output.unwrap().totals().bytes.0, 5);
+-    let BatchReview::Ordinary(review) = batch::inspect(&path, &cancel)? else {
+-        anyhow::bail!("replacement split into versions");
+-    };
+-    assert_eq!(*review, crate::modpack::inspect_with_review(&path)?.1);
+-    Ok(())
+-}
+--- crates/block-launcher/src/modpack/archive.rs
++++ crates/block-launcher/src/modpack/archive.rs
+@@ -17,7 +17,6 @@
+ mod overlay_review;
+ mod session;
+ pub(crate) use session::Admitted;
+-pub use session::inspect_batch;
+ pub use session::{inspect_routes, inspect_routes_cancellable};
+ mod paths;
+ use crate::game_import::{ComponentKey, Exclusion};
+@@ -69,11 +68,11 @@
+ }
+ 
+ #[derive(Clone, Debug)]
+-pub struct Entry {
+-    pub index: usize,
+-    pub path: String,
+-    pub directory: bool,
+-    pub size: u64,
++pub(super) struct Entry {
++    pub(super) index: usize,
++    pub(super) path: String,
++    pub(super) directory: bool,
++    pub(super) size: u64,
+ }
+ 
+ fn entries(
+--- crates/block-launcher/src/modpack/batch/budget.rs
++++ crates/block-launcher/src/modpack/batch/budget.rs
+@@ -3,18 +3,18 @@
+ use std::num::NonZeroU64;
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+-pub struct ProjectedBytes(pub u64);
++pub(crate) struct ProjectedBytes(pub(crate) u64);
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+-pub struct ProjectedEntries(pub u64);
++pub(crate) struct ProjectedEntries(pub(crate) u64);
+ 
+ /// One destination tree: regular payload bytes and unique files/directories,
+ /// including implicit ancestors and empty directories but not the synthetic root.
+ /// The projection supplies these counts; this module never inspects paths.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+-pub struct ProjectedOutput {
+-    pub bytes: ProjectedBytes,
+-    pub entries: ProjectedEntries,
++pub(crate) struct ProjectedOutput {
++    pub(crate) bytes: ProjectedBytes,
++    pub(crate) entries: ProjectedEntries,
+ }
+ 
+ const ITEM_LIMIT: ProjectedOutput = ProjectedOutput {
+@@ -27,13 +27,13 @@
+ };
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub struct OverBudget {
+-    pub measured: ProjectedOutput,
+-    pub allowed: ProjectedOutput,
++pub(crate) struct OverBudget {
++    pub(crate) measured: ProjectedOutput,
++    pub(crate) allowed: ProjectedOutput,
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub enum BatchBudgetError {
++pub(crate) enum BatchBudgetError {
+     Overflow,
+     Limit(OverBudget),
+ }
+@@ -52,14 +52,9 @@
+ 
+ /// A projection that passed the per-item gate independently of selection.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub struct ItemOutput(ProjectedOutput);
++pub(crate) struct ItemOutput(ProjectedOutput);
+ 
+ impl ItemOutput {
+-    #[must_use]
+-    pub const fn totals(self) -> ProjectedOutput {
+-        self.0
+-    }
+-
+     pub(crate) fn check(projected: ProjectedOutput) -> Result<Self, OverBudget> {
+         projected.within(ITEM_LIMIT).map(Self)
+     }
+--- crates/block-launcher/src/modpack/batch/operation.rs
++++ crates/block-launcher/src/modpack/batch/operation.rs
+@@ -16,7 +16,6 @@
+ use serde::{Deserialize, Serialize};
+ use uuid::Uuid;
+ 
+-use super::GameSource;
+ use crate::{
+     catalog::{LoaderKind, validate_name},
+     modpack::{
+@@ -34,6 +33,14 @@
+     /// Original local picker hint only. Never opened here; replacement locators live elsewhere.
+     pub(crate) locator: PathBuf,
+     pub(crate) label: String,
++}
++
++#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "snake_case")]
++pub(crate) enum GameSource {
++    SharedRoot,
++    VersionDirectory,
++    VersionMinecraftDirectory,
+ }
+ 
+ #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+--- crates/block-launcher/src/modpack/batch/profile_members.rs
++++ crates/block-launcher/src/modpack/batch/profile_members.rs
+@@ -14,10 +14,10 @@
+ const MAX_MEMBER_BYTES: usize = 4 * 1024 * 1024;
+ 
+ /// A borrow of one admitted concrete Plain snapshot.
+-pub(in crate::modpack) struct Snapshot<'a, R> {
+-    pub(in crate::modpack) archive: &'a mut ZipArchive<R>,
+-    pub(in crate::modpack) entries: &'a [Entry],
+-    pub(in crate::modpack) root: &'a str,
++pub(super) struct Snapshot<'a, R> {
++    pub(super) archive: &'a mut ZipArchive<R>,
++    pub(super) entries: &'a [Entry],
++    pub(super) root: &'a str,
+ }
+ 
+ /// Decode the two exact direct launcher profile members, if present, using
+--- crates/block-launcher/src/modpack/batch/projection.rs
++++ crates/block-launcher/src/modpack/batch/projection.rs
+@@ -1,19 +1,22 @@
+ //! Read-only destination plans over the validated index of a concrete Plain snapshot.
+-use std::{collections::BTreeMap, sync::Arc};
++use std::{
++    collections::{BTreeMap, BTreeSet},
++    num::NonZeroU64,
++};
+ 
+ use anyhow::{Context as _, ensure};
+ use tokio_util::sync::CancellationToken;
+ 
+ use super::{
+-    GameSource, Plan, Plans,
+-    budget::{ItemOutput, OverBudget, ProjectedOutput},
++    budget::{self, BatchBudgetError, ItemOutput, OverBudget, ProjectedOutput, SelectedOutput},
++    operation::GameSource,
+     profile_evidence::{DecodeError, Evidence},
+-    source_association::{self, InventoryError, Observed, Tree},
++    source_association::{self, Block, InventoryError, Observed, Tree},
+ };
+ use crate::{
+     game_import::{ComponentKey, GameCategory},
+     modpack::{
+-        PlainCandidate,
++        CandidateKey, PlainCandidate,
+         archive::{self, Entry, PortablePaths, Projected},
+         plain,
+     },
+@@ -42,28 +45,28 @@
+     Some(projected)
+ }
+ 
+-#[derive(Debug, Default)]
+-pub struct Inventory {
++#[derive(Default)]
++pub(super) struct Inventory<'a> {
+     /// None denotes a necessary implicit directory; explicit entries retain index/path/type/size.
+-    pub destinations: BTreeMap<String, Option<Entry>>,
++    pub(super) destinations: BTreeMap<&'a str, Option<&'a Entry>>,
+     totals: ProjectedOutput,
+-    pub has_mods: bool,
+-}
+-
+-impl Inventory {
++    pub(super) has_mods: bool,
++}
++
++impl Inventory<'_> {
+     pub(super) fn output(&self) -> Result<ItemOutput, OverBudget> {
+         ItemOutput::check(self.totals)
+     }
+ }
+ 
+-struct SourceTree {
++struct SourceTree<'a> {
+     root: String,
+     exists: bool,
+     paths: PortablePaths,
+-    inventory: Inventory,
+-}
+-
+-impl SourceTree {
++    inventory: Inventory<'a>,
++}
++
++impl<'a> SourceTree<'a> {
+     fn new(root: String) -> Self {
+         Self {
+             root,
+@@ -73,7 +76,7 @@
+         }
+     }
+ 
+-    fn record(&mut self, entry: &Entry) -> anyhow::Result<()> {
++    fn record(&mut self, entry: &'a Entry) -> anyhow::Result<()> {
+         self.exists |= entry.directory || entry.path != self.root;
+         let Some(record) = candidate_entry(entry, &self.root) else {
+             return Ok(());
+@@ -82,13 +85,13 @@
+         let inventory = &mut self.inventory;
+         inventory
+             .destinations
+-            .insert(record.destination.to_owned(), Some(entry.clone()));
++            .insert(record.destination, Some(entry));
+         let mut path = record.destination;
+         while let Some((parent, _)) = path.rsplit_once('/') {
+             if inventory.destinations.contains_key(parent) {
+                 break;
+             }
+-            inventory.destinations.insert(parent.to_owned(), None);
++            inventory.destinations.insert(parent, None);
+             path = parent;
+         }
+         if !entry.directory {
+@@ -121,12 +124,12 @@
+ 
+ struct Private<'a> {
+     row: &'a PlainCandidate,
+-    version: SourceTree,
+-    minecraft: SourceTree,
++    version: SourceTree<'a>,
++    minecraft: SourceTree<'a>,
+ }
+ 
+ pub(super) struct Projection<'a> {
+-    shared: SourceTree,
++    shared: SourceTree<'a>,
+     private: BTreeMap<&'a str, Private<'a>>,
+ }
+ 
+@@ -134,7 +137,7 @@
+     /// Both slices must come from the same completed concrete `Session::fresh`.
+     pub(super) fn scan(
+         rows: &'a [PlainCandidate],
+-        entries: &[Entry],
++        entries: &'a [Entry],
+         cancel: &CancellationToken,
+     ) -> anyhow::Result<Self> {
+         let root = &rows
+@@ -188,11 +191,11 @@
+         Ok(Self { shared, private })
+     }
+ 
+-    /// Resolve all rows together. Shared copies retain one inventory.
++    /// Resolve all rows together. Siblings with a shared source borrow the same inventory.
+     pub(super) fn associate(
+-        self,
++        &self,
+         decoded: Result<Vec<Evidence>, DecodeError>,
+-    ) -> Result<Plans, InventoryError> {
++    ) -> Result<Plans<'_>, InventoryError> {
+         let rows: Vec<_> = self
+             .private
+             .values()
+@@ -204,24 +207,22 @@
+             .collect();
+         let mut decisions = source_association::associate(&rows, decoded)?;
+         let mut plans = BTreeMap::new();
+-        let shared = Arc::new(self.shared.inventory);
+-        for p in self.private.into_values() {
++        for p in self.private.values() {
+             let source = decisions
+                 .remove(&p.row.key)
+                 .ok_or(InventoryError::InvalidInventory)?;
+             plans.insert(
+-                p.row.key.clone(),
++                &p.row.key,
+                 source.map(|source| {
+-                    let inventory = match source {
+-                        GameSource::SharedRoot => Arc::clone(&shared),
+-                        GameSource::VersionDirectory => Arc::new(p.version.inventory),
+-                        GameSource::VersionMinecraftDirectory => Arc::new(p.minecraft.inventory),
++                    let tree = match source {
++                        GameSource::SharedRoot => &self.shared,
++                        GameSource::VersionDirectory => &p.version,
++                        GameSource::VersionMinecraftDirectory => &p.minecraft,
+                     };
+                     Plan {
+-                        target: p.row.target.clone().with_game_data(inventory.has_mods),
+-                        output: inventory.output(),
+-                        inventory,
++                        inventory: &tree.inventory,
+                         source,
++                        output: tree.inventory.output(),
+                     }
+                 }),
+             );
+@@ -229,3 +230,43 @@
+         Ok(Plans(plans))
+     }
+ }
++
++pub(super) struct Plan<'a> {
++    pub(super) inventory: &'a Inventory<'a>,
++    pub(super) source: GameSource,
++    pub(super) output: Result<ItemOutput, OverBudget>,
++}
++
++pub(super) struct Plans<'a>(pub(super) BTreeMap<&'a CandidateKey, Result<Plan<'a>, Block>>);
++
++#[derive(Debug)]
++pub(super) enum SelectionError {
++    Empty,
++    Unavailable,
++    Item(OverBudget),
++    Batch(BatchBudgetError),
++}
++
++impl Plans<'_> {
++    pub(super) fn selected_output(
++        &self,
++        keys: &BTreeSet<&CandidateKey>,
++    ) -> Result<ProjectedOutput, SelectionError> {
++        if keys.is_empty() {
++            return Err(SelectionError::Empty);
++        }
++        let mut selected = Vec::with_capacity(keys.len().min(self.0.len()));
++        for key in keys {
++            let plan = self
++                .0
++                .get(key)
++                .and_then(|plan| plan.as_ref().ok())
++                .ok_or(SelectionError::Unavailable)?;
++            selected.push(SelectedOutput {
++                item: plan.output.map_err(SelectionError::Item)?,
++                copies: NonZeroU64::MIN,
++            });
++        }
++        budget::check_batch(&selected).map_err(SelectionError::Batch)
++    }
++}
+--- crates/block-launcher/src/modpack/batch/projection_tests.rs
++++ crates/block-launcher/src/modpack/batch/projection_tests.rs
+@@ -1,19 +1,19 @@
+-use std::{collections::BTreeSet, fs::File, io::Write as _, sync::Arc};
++use std::{collections::BTreeSet, fs::File, io::Write as _, path::Path};
+ 
+ use anyhow::Context as _;
+ use tokio_util::sync::CancellationToken;
+ use zip::{ZipWriter, write::SimpleFileOptions};
+ 
+ use super::{
+-    BatchReview, GameSource, inspect, profile_evidence::decode, projection::Projection,
++    operation::GameSource, profile_evidence::decode, projection::Projection,
+     source_association::Block,
+ };
+-use crate::modpack::{CandidateTarget, PlainCandidate, archive::Entry};
++use crate::modpack::{PlainCandidate, archive::Entry};
+ 
+ #[test]
+ fn declared_item_and_repeated_shared_excess_report_full_totals() -> anyhow::Result<()> {
+-    use super::{SelectionError, budget::BatchBudgetError};
+-    use crate::modpack::CandidateKey;
++    use super::{budget::BatchBudgetError, projection::SelectionError};
++    use crate::modpack::{CandidateKey, CandidateTarget};
+ 
+     // Planner arithmetic only: no large payload or crafted archive.
+     let rows: Vec<_> = ["A", "B", "C"]
+@@ -38,24 +38,11 @@
+             directory: false,
+             size,
+         }];
+-        let cancelled = CancellationToken::new();
+-        cancelled.cancel();
+-        assert_eq!(
+-            Projection::scan(&rows, &entries, &cancelled)
+-                .err()
+-                .context("cancelled scan returned plans")?
+-                .to_string(),
+-            "pack import cancelled"
+-        );
+         let projection = Projection::scan(&rows, &entries, &CancellationToken::new())?;
+         let plans = projection.associate(decode(None, None)).unwrap();
+         let err = plans.selected_output(&keys).unwrap_err();
+         match (size, err) {
+             (s, SelectionError::Item(excess)) if s > 2 * gib => {
+-                assert_eq!(
+-                    plans.rows()[&rows[0].key].as_ref().unwrap().output,
+-                    Err(excess)
+-                );
+                 assert_eq!(
+                     (excess.measured.bytes.0, excess.allowed.bytes.0),
+                     (2 * gib + 1, 2 * gib)
+@@ -74,8 +61,9 @@
+     Ok(())
+ }
+ 
+-#[test]
+-fn admitted_game_data() -> anyhow::Result<()> {
++pub(in crate::modpack) fn admitted_game_data(
++    admit: impl FnOnce(&Path, &CancellationToken) -> anyhow::Result<(Vec<PlainCandidate>, Vec<Entry>)>,
++) -> anyhow::Result<()> {
+     let temp = tempfile::tempdir()?;
+     let path = temp.path().join("Garden.zip");
+     let mut zip = ZipWriter::new(File::create(&path)?);
+@@ -104,12 +92,9 @@
+     zip.add_directory("Game/versions/A/config/", opts)?;
+     zip.add_directory("Game/versions/A/resourcepacks/", opts)?;
+     zip.add_directory("Game/versions/E/.minecraft/", opts)?;
++    let facts = br#"{"profiles":{"one":{"lastVersionId":"A","gameDir":"versions/A"},"two":{"lastVersionId":"B","gameDir":"versions/B/.minecraft"},"three":{"lastVersionId":"E","gameDir":"versions/E/.minecraft"}}}"#;
+     zip.start_file("Game/launcher_profiles.json", opts)?;
+-    zip.write_all(br#"{"profiles":{"one":{"lastVersionId":"A","gameDir":"versions/A"}}}"#)?;
+-    zip.start_file("Game/launcher_profiles_microsoft_store.json", opts)?;
+-    zip.write_all(br#"{"profiles":{"two":{"lastVersionId":"B","gameDir":"versions/B/.minecraft"},"three":{"lastVersionId":"E","gameDir":"versions/E/.minecraft"}}}"#)?;
+-    zip.start_file("Game/versions/lost/lost.json", opts)?;
+-    zip.write_all(br#"{"id":"lost","inheritsFrom":"absent"}"#)?;
++    zip.write_all(facts)?;
+     for id in ["1.20.1", "A", "B", "C", "D", "E"] {
+         zip.start_file(format!("Game/versions/{id}/{id}.json"), opts)?;
+         let value = if id == "1.20.1" {
+@@ -122,35 +107,21 @@
+     drop(zip.finish()?);
+ 
+     let cancel = CancellationToken::new();
+-    let BatchReview::Versions(plans) = inspect(&path, &cancel)? else {
+-        anyhow::bail!("missing candidate plans");
+-    };
+-    let key = |id: &str| {
+-        plans
+-            .rows()
+-            .keys()
+-            .find(|k| k.document == format!("versions/{id}/{id}.json"))
+-            .unwrap()
+-    };
+-    let plan = |id| plans.rows()[key(id)].as_ref().unwrap();
++    let (rows, entries) = admit(&path, &cancel)?;
++    let projection = Projection::scan(&rows, &entries, &cancel)?;
++    // The separately gated intake owns reading these facts from the archive.
++    let plans = projection
++        .associate(decode(Some(facts), None))
++        .expect("complete facts");
++    let key = |id: &str| &rows.iter().find(|r| r.version_id == id).unwrap().key;
++    let plan = |id| plans.0[key(id)].as_ref().unwrap();
+     assert_eq!(plan("A").source, GameSource::VersionDirectory);
+     assert!(plan("A").inventory.has_mods);
+-    assert!(
+-        matches!(&plan("A").target, CandidateTarget::NeedsTarget { minecraft } if minecraft == "1.20.1")
+-    );
+-    assert_eq!(plan("A").output.unwrap().totals().bytes.0, 7);
+     assert_eq!(plan("B").source, GameSource::VersionMinecraftDirectory);
+     assert_eq!(plan("E").source, GameSource::VersionMinecraftDirectory);
+     assert!(plan("E").inventory.destinations.is_empty());
+-    assert!(matches!(
+-        plans.rows()[key("D")],
+-        Err(Block::CompetingLocalData)
+-    ));
+-    assert!(
+-        matches!(&plans.rows()[key("lost")], Err(Block::CandidateBlocked(e)) if e.version == "absent" && e.reason == crate::game_import::ChainReason::Missing)
+-    );
++    assert!(matches!(plans.0[key("D")], Err(Block::CompetingLocalData)));
+     assert_eq!(plan("C").source, GameSource::SharedRoot);
+-    assert!(Arc::ptr_eq(&plan("C").inventory, &plan("1.20.1").inventory));
+ 
+     for (id, expected) in [
+         (
+@@ -205,12 +176,10 @@
+             .inventory
+             .destinations
+             .iter()
+-            .map(|(path, explicit)| {
+-                (
+-                    path.as_str(),
+-                    explicit
+-                        .as_ref()
+-                        .map(|e| (e.index, e.path.as_str(), e.directory, e.size)),
++            .map(|(&path, explicit)| {
++                (
++                    path,
++                    explicit.map(|e| (e.index, e.path.as_str(), e.directory, e.size)),
+                 )
+             })
+             .collect();
+@@ -228,7 +197,7 @@
+     }
+     cancel.cancel();
+     assert_eq!(
+-        inspect(&path, &cancel)
++        Projection::scan(&rows, &entries, &cancel)
+             .err()
+             .context("cancelled scan returned a partial plan")?
+             .to_string(),
+--- crates/block-launcher/src/modpack/batch/source_association.rs
++++ crates/block-launcher/src/modpack/batch/source_association.rs
+@@ -4,7 +4,7 @@
+ use std::collections::BTreeMap;
+ 
+ use super::{
+-    GameSource,
++    operation::GameSource,
+     profile_evidence::{DecodeError, Evidence, Facts, Field},
+ };
+ use crate::modpack::{CandidateKey, CandidateTarget, PlainCandidate};
+@@ -33,8 +33,8 @@
+ }
+ 
+ #[derive(Debug, PartialEq, Eq)]
+-pub enum Block {
+-    CandidateBlocked(crate::game_import::ChainError),
++pub(super) enum Block {
++    CandidateBlocked,
+     ReusedKey,
+     PrivateClaim,
+     Disagreement,
+@@ -115,8 +115,8 @@
+ }
+ 
+ fn decide(row: &Observed<'_>, t: &Tokens, evidence: &[Evidence]) -> Result<GameSource, Block> {
+-    if let CandidateTarget::Blocked(error) = &row.candidate.target {
+-        return Err(Block::CandidateBlocked(error.clone()));
++    if matches!(row.candidate.target, CandidateTarget::Blocked(_)) {
++        return Err(Block::CandidateBlocked);
+     }
+     let mut location = None;
+     let mut reused_key = false;
+--- crates/block-launcher/src/modpack/batch.rs
++++ crates/block-launcher/src/modpack/batch.rs
+@@ -1,110 +1,8 @@
+-//! Read-only source and output review; no operation is created by this API.
+-use super::{CandidateKey, CandidateTarget};
+-use budget::SelectedOutput;
+-use serde::{Deserialize, Serialize};
+-use std::{
+-    collections::{BTreeMap, BTreeSet},
+-    num::NonZeroU64,
+-    sync::Arc,
+-};
+-
+ mod budget;
+-#[cfg(test)]
+ mod operation;
+ mod profile_evidence;
+-mod profile_members;
+ mod projection;
+ mod source_association;
+ 
+-pub use super::archive::{Entry, inspect_batch as inspect};
+-pub use budget::{
+-    BatchBudgetError, ItemOutput, OverBudget, ProjectedBytes, ProjectedEntries, ProjectedOutput,
+-};
+-pub(super) use profile_members::Snapshot;
+-pub use projection::Inventory;
+-pub use source_association::Block;
+-
+-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+-#[serde(rename_all = "snake_case")]
+-pub enum GameSource {
+-    SharedRoot,
+-    VersionDirectory,
+-    VersionMinecraftDirectory,
+-}
+-
+-#[derive(Debug)]
+-pub enum BatchReview {
+-    Ordinary(Box<super::ImportReview>),
+-    /// Keys identify the exact document and root in the admitted archive.
+-    Versions(Plans),
+-}
+-
+-pub(super) fn plan(
+-    snapshot: Snapshot<'_, impl std::io::Read + std::io::Seek>,
+-    rows: &[super::PlainCandidate],
+-    cancel: &tokio_util::sync::CancellationToken,
+-) -> anyhow::Result<Plans> {
+-    let entries = snapshot.entries;
+-    let evidence = profile_members::read(snapshot, cancel)?;
+-    let projection = projection::Projection::scan(rows, entries, cancel)?;
+-    projection
+-        .associate(Ok(evidence))
+-        .map_err(|error| anyhow::anyhow!("incomplete candidate source inventory: {error:?}"))
+-}
+-
+-#[derive(Debug)]
+-pub struct Plan {
+-    /// A reviewed chain, not a confirmed target or permission to publish.
+-    pub target: CandidateTarget,
+-    pub inventory: Arc<Inventory>,
+-    pub source: GameSource,
+-    /// An over-limit row stays visible, but cannot enter a selection.
+-    pub output: Result<ItemOutput, OverBudget>,
+-}
+-
+-#[derive(Debug)]
+-pub struct Plans(BTreeMap<CandidateKey, Result<Plan, Block>>);
+-
+-#[derive(Debug)]
+-pub enum SelectionError {
+-    Empty,
+-    Unavailable,
+-    Item(OverBudget),
+-    Batch(BatchBudgetError),
+-}
+-
+-impl Plans {
+-    #[must_use]
+-    pub fn rows(&self) -> &BTreeMap<CandidateKey, Result<Plan, Block>> {
+-        &self.0
+-    }
+-
+-    /// Count independent copies, even when several keys use the same inventory.
+-    ///
+-    /// # Errors
+-    /// Rejects empty, unknown or blocked selections, and item or batch excess.
+-    pub fn selected_output(
+-        &self,
+-        keys: &BTreeSet<&CandidateKey>,
+-    ) -> Result<ProjectedOutput, SelectionError> {
+-        if keys.is_empty() {
+-            return Err(SelectionError::Empty);
+-        }
+-        let mut selected = Vec::with_capacity(keys.len().min(self.0.len()));
+-        for key in keys {
+-            let plan = self
+-                .0
+-                .get(key)
+-                .and_then(|plan| plan.as_ref().ok())
+-                .ok_or(SelectionError::Unavailable)?;
+-            selected.push(SelectedOutput {
+-                item: plan.output.map_err(SelectionError::Item)?,
+-                copies: NonZeroU64::MIN,
+-            });
+-        }
+-        budget::check_batch(&selected).map_err(SelectionError::Batch)
+-    }
+-}
+-
+ #[cfg(test)]
+-mod projection_tests;
++pub(super) mod projection_tests;
+--- crates/block-launcher/src/modpack/candidates.rs
++++ crates/block-launcher/src/modpack/candidates.rs
+@@ -38,32 +38,6 @@
+         minecraft: String,
+     },
+     Blocked(ChainError),
+-}
+-
+-impl CandidateTarget {
+-    /// Only an otherwise Vanilla chain depends on the chosen game data.
+-    pub(super) fn with_game_data(self, has_mods: bool) -> Self {
+-        match self {
+-            Self::Ready {
+-                minecraft,
+-                loader: None,
+-            }
+-            | Self::NeedsTarget { minecraft } => {
+-                if has_mods {
+-                    Self::NeedsTarget { minecraft }
+-                } else {
+-                    Self::Ready {
+-                        minecraft,
+-                        loader: None,
+-                    }
+-                }
+-            }
+-            fixed @ (Self::Ready {
+-                loader: Some(_), ..
+-            }
+-            | Self::Blocked(_)) => fixed,
+-        }
+-    }
+ }
+ 
+ #[derive(Clone, Debug, PartialEq, Eq)]
+@@ -223,9 +197,12 @@
+         plain::validate_build(&kind, &minecraft, &build).map_err(|_| unsupported(source))?;
+         Some((kind, build))
+     } else if families == [game_import::LoaderKind::Vanilla] {
++        if has_mods {
++            return Ok(CandidateTarget::NeedsTarget { minecraft });
++        }
+         None
+     } else {
+         return Err(unsupported(origin));
+     };
+-    Ok(CandidateTarget::Ready { minecraft, loader }.with_game_data(has_mods))
+-}
++    Ok(CandidateTarget::Ready { minecraft, loader })
++}
+--- crates/block-launcher/src/modpack/mod.rs
++++ crates/block-launcher/src/modpack/mod.rs
+@@ -7,7 +7,8 @@
+ use crate::catalog::LoaderKind;
+ 
+ mod archive;
+-pub mod batch;
++#[cfg(test)]
++mod batch;
+ mod candidates;
+ pub use candidates::{CandidateKey, CandidateTarget, FreshPackReview, PlainCandidate};
+ mod curseforge;

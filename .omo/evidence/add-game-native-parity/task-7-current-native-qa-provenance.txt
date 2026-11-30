@@ -1,0 +1,23 @@
+$ cua-driver status
+Cua Driver daemon is not running
+exit=1
+$ uname -sm
+Darwin arm64
+$ GIT_MASTER=1 git rev-parse HEAD
+4b3b845fc7da39ed162ef666538d3b10784df395
+$ GIT_MASTER=1 git diff --binary --no-ext-diff --no-textconv HEAD | shasum -a 256
+13cd260800bf6bcd5cc34af1f739c3eb13e1c36f4ea0b5497e7ecca2849f4d33  -
+$ GIT_MASTER=1 git diff --cached --name-only
+$ file target/debug/block; stat -f "%N inode=%i link_count=%l size=%z modified=%Sm" target/debug/block; shasum -a 256 target/debug/block
+target/debug/block: Mach-O 64-bit executable arm64
+target/debug/block inode=58445505 link_count=1 size=196213240 modified=Nov 28 07:00:26 2026
+6ce134935ba67c375067a12d0a55852ddf24ed7afda0b87f4fcb30b16f2cd29c  target/debug/block
+$ rg -n "mon_DQNN3MDX5G555A4T|0ced22b5|85bf8338|32299026" .omo/evidence/add-game-native-parity/task-7* .omo/ulw-execute/ledger.jsonl
+.omo/evidence/add-game-native-parity/task-7-gate.md:31:**Native/data chronology.** Recorded provider samples in `.omo/drafts/add-game-native-api-evidence.json` include Mojang 26.3, a Quilt response without `stable`, and distinct Forge promotions. The executor also reports Forge direct GET 403 on its workstation; schema/fixture evidence is not native network success. Earlier macOS AX (`32299026…`, window 7061) recorded Game → Recommended → Save, one instance and disk history `["26.3"]`; changing to 26.2 and cancelling left both unchanged. No capture consent or restart. Post-fix hash independently measured: `85bf8338259a856cde9aac99c502a6aea3bde4e85dcb8daec549af63f29ab457` at `target/debug/block`. The ledger records canonical QA-root Locations, window 7075, `screen_locked`, zero AX elements, no input, zero instances and empty recents. QA root was removed: historical data/AX are ledger receipts, not raw files re-read by this reviewer. No authorized native save, date, filtered badges, fourth-create, import, failed-create, cross-restart or visual receipt for that executable. No Linux ARM64/Windows AMD64 interaction, preparation or launch claim.
+.omo/evidence/add-game-native-parity/task-7-add-game-native-parity.txt:136:32299026602a030df3c8ad42c93b7eed6019adacb7645c5fcd708467a5dbb86b.
+.omo/evidence/add-game-native-parity/task-7-add-game-native-parity.txt:294:85bf8338259a856cde9aac99c502a6aea3bde4e85dcb8daec549af63f29ab457.
+.omo/evidence/add-game-native-parity/task-7-add-game-native-parity.txt:420:Attempt 2 current-binary receipt (build only): mon_DQNN3MDX5G555A4T,
+.omo/evidence/add-game-native-parity/task-7-add-game-native-parity.txt:424:SHA-256 0ced22b5e7990424bea5d0c9fb10de5ce95d720414acbf1c7a579671dfdd8cea.
+.omo/evidence/add-game-native-parity/task-7-gate-attempt-2.md:55:Independent executable SHA-256: `target/debug/deps/block_launcher-221b0aaef9e23c95` = `eae6ead70553c87a205204789f4dddbad01d7e6bcdaf4976b4ec798da54489bb`; `target/debug/deps/block_ui-af39e810bb0cc18e` = `f273a1669d2ccd71a7c3ea60cec503514400a2be37933870dc4c119f2f91b7c5`. The ordinary `target/debug/block` hashes to `0ced22b5e7990424bea5d0c9fb10de5ce95d720414acbf1c7a579671dfdd8cea`, matching the **build-only** receipt, not the previous locked-window executable `85bf8338…` or the earlier save `32299026…`. Did not rebuild/launch it, attempt capture/permissions, contact a remote, or repeat unrelated workspace, core-chain, full first-run or pack suites.
+$ test ! -e /private/tmp/block-row7-current-01a21fcb-preflight.png && test ! -L /private/tmp/block-row7-current-01a21fcb-preflight.png
+exit=0

@@ -1,0 +1,37 @@
+# Row 3 gate — Chinese and Japanese ZIP preview regression
+
+**recommendation: APPROVE the test-only extension and its retained headless run.**  
+**blockers: none within this scope.** This adds evidence, not product behavior. Row 3 remains open.
+
+**originalIntent:** Let a player inspect the exact version document in a multi-version Plain ZIP, even when that version cannot be selected. **desiredOutcome:** In zh-Hans and ja, the detail buttons distinguish ready `b` from blocked `lost`, and the missing-parent explanation identifies `absent`, not `lost`.
+
+## userOutcomeReview
+
+The existing GPUI shortcut test executes both entry contexts. The new assertions execute in the `!setup` (copy-drawer) iteration only. After the simulated picker and real inspection result, the test sets the live view's language, notifies it, drains the executor, and looks up each `pack-detail-{request}-{document}` registration in the window. It compares `ElementSnapshot::label()` on the button itself, not its ID, visible generic caption, or neighboring checkbox. Missing or ambiguous nodes do not pass. The renderer binds `open_detail` to `key.document` on the same button that dispatches `PreviewDetail`. These are the four literal expected names:
+
+| Locale | Ready button | Blocked button |
+|---|---|---|
+| zh-Hans | `查看 versions/b/b.json 的详情` | `查看 versions/lost/lost.json 的详情` |
+| ja | `versions/b/b.json の詳細を表示` | `versions/lost/lost.json の詳細を表示` |
+
+The test **restores English before clicking**. It checks the opened detail's key against `versions/lost/lost.json`, then retrieves that key's actual plan row and calls `preview_copy::status(row, language)` for each CJK locale. In memory I decoded the first fixture ZIP: `a` and `b` inherit `1.20.1`; `lost` inherits `absent`; there is no `absent` document. The two expected results are `缺少版本“absent”。` and `バージョン「absent」が見つかりません。`. Production maps the missing-chain reason with `error.version` and passes the result to `note(...)`. **Only the formatter output was asserted:** a renderer omitting the note or passing the wrong language to it could still pass. Likewise a mounted button label is not proof of visibility, glyph layout, or a native screen-reader announcement.
+
+## Source identity and original execution
+
+- Recomputed SHA-256 of all seven files in `task-3-cjk-preview-claim.md`, matching its table and the executor's retained hash output. Checked paths under `crates/block-ui/`: `src/games/modpack_import/{preview_shortcut_tests.rs,preview.rs,preview_copy.rs,preview-fixtures.hex,preview_tests.rs}`, `locales/modpack.json`, `src/overlays/cjk_wrapping_tests.rs`.
+- Test postimage: `7d4e904dc82ff8fd34234d0aad773a796b92fdae326b076c60fe69df9af3d8a5`. Omitting **only** current lines **85–111 and 124–139** in memory yielded all 129 predecessor lines, byte-identical to the shortcut-test removal hunk in `task-3-readonly-desktop-review-repair.inverse.patch` (patch SHA-256 `ea7d9cbe4e66066951ef6325c177167000f14eeca486848e52711f17f9bfec1f`). Reconstructed SHA-256 `f9b5417f47d1f49a5c22feea7d208f2bd88bc9f15864b1ae8fbfc75f7716c233` matches the prior repair receipt. English assertions and Back/focus checks were not removed or weakened. No checkout-wide identity claim.
+- I read the original executor transcript, not just the Markdown summary: `~/.omo/agent/projects/Block-af493f4b4856/senpi-task/children/st_01a2219c/sessions/st_01a2219c/2026-11-28T10-03-46.143Z_a00ff2e0-6328-420f-947d-4db662f0a4d4.jsonl`. Lines 62, 78–84 record the selector, failed first shell wrapper, quoting correction and monitor registration. Lines 91, 112 (completion event `ac386fa6`) and 116 (saved `bash_output` `ccf369dd`) agree: `mon_533AXJ04Y54JD1JX` / `bash_2`, Darwin arm64, November 28, 2026, 10:07:56–10:08:16 UTC. The exact locked, offline `block-ui --lib` test named `modpack_import::preview::tests::shortcuts::shortcut_step_back_restores_named_opener_unless_focus_moved` ran: **1 passed, 0 failed/ignored/measured, 643 filtered, 0.48 s**; Cargo, summary filter and watcher exited 0. Two records of **one run**, not an independent rerun. `mon_MV1E47TXEGG2ZKTG` / `bash_1` exited 2 on shell syntax before Cargo; it is not a failed test.
+- The original teardown records `/private/tmp/block-row3-cjk.bUJsXJkt` absent (file and symlink checks), bounded inhibitor PID `83141` absent (`ps_exit=1`), zero matching assertions (`pmset_exit=0`); recovery line 131 records scratch `ENOENT`. These are retained observations, not fresh process or host probes.
+
+## Test quality and evidence limits
+
+Applied `programming` (Rust and testing references, including `junk-classes.md`) and `remove-ai-slops` directly to the two insertions and their owners. **R — retain** the one modified declaration:
+
+1. **Contract:** distinct localized names on actual row controls, and the exact localized missing-parent result for the clicked row. The selector still names the original Back/focus journey; it does not announce the added copy checks.
+2. **What would fail:** English fallback, a generic name, or swapping the two document operands would contradict a mounted equality. Wrong reason, wrong locale, or substituting `lost` for `absent` would contradict the formatter equality. These are source-based discriminators, not mutations run here.
+3. **Why existing coverage is insufficient:** the predecessor reads only English names. `preview_tests.rs` accepts any status containing `absent`, including English in both locales. `cjk_wrapping_tests.rs` shapes Import Games policy text, not the ZIP preview. The extension tables two locales in the existing journey instead of repeating either entry flow.
+4. **Seam and overfit:** no new production interface, extraction, parser, normalization, fixture decoder or test declaration. No deletion-only/removal certificate, source grep, mock echo, tautology, input transcript or copied implementation: the expectations are independent literals at the two stated boundaries. The formatter check does depend on internal row access, but does not compute the expected text using the translator. Exact copy incurs updates on intentional rewording; it protects the specifically requested copy. No excessive or redundant test found; file is 164 lines by the supplied skill measure. No cuts or mutation proof claimed.
+
+`task-3-readonly-desktop-review-code-review.md` explicitly addresses the four questions and named overfit classes for the earlier diff. `task-3-readonly-desktop-review-repair-code-review.md` assesses the shortcut test's discrimination and limits, not the later CJK insertions. The CJK claim addresses prior coverage, literals and seam reuse; it is not a separate independent CJK code-review report. This gate supplies the direct review. Other checked context: `AGENTS.md`, `.omo/plans/add-game-native-parity.md:104–112`, `.omo/ulw-execute/ledger.jsonl:267–268`, `task-3-readonly-desktop-review-{contract,repair,runtime-gate,runtime-regate}.md`, `crates/block-ui/src/{games/modpack_import.rs,lib.rs}` (preview dispatch, button and note), and pinned `gpui-base-0.10.0/src/test_support.rs` (`label`, `find`, `find_all`).
+
+No new native QA matrix or notepad supplied. The preceding runtime re-gate's 11-test result is for the predecessor. No Cargo, mutation, LSP, lint, full suite, native action or host session in this review; the prior test-target Clippy finding is not cleared. Native AT, painted CJK status, Linux ARM64 shaping and Windows AMD64 acceptance are unverified. No full Row 3 sign-off.

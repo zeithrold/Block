@@ -1,0 +1,20 @@
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: shot overview
+{"dimensions": [362, 722], "geometry": {"HEIGHT": "762", "SCREEN": "0", "WIDTH": "402", "WINDOW": "29360129", "X": "556", "Y": "52"}, "ok": true}
+wrote task-7-linux-arm64-attempt-2-overview.png 35722
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: click 170 320
+{"ok": true}
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: shot game-choice
+{"dimensions": [362, 722], "geometry": {"HEIGHT": "762", "SCREEN": "0", "WIDTH": "402", "WINDOW": "29360129", "X": "556", "Y": "52"}, "ok": true}
+wrote task-7-linux-arm64-attempt-2-game-choice.png 45655
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: click 172 202
+{"ok": true}
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: shot preset-draft
+{"dimensions": [362, 722], "geometry": {"HEIGHT": "762", "SCREEN": "0", "WIDTH": "402", "WINDOW": "29360129", "X": "556", "Y": "52"}, "ok": true}
+wrote task-7-linux-arm64-attempt-2-preset-draft.png 60434
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: key Tab
+{"ok": true}
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: shot preset-keyboard
+{"dimensions": [362, 722], "geometry": {"HEIGHT": "762", "SCREEN": "0", "WIDTH": "402", "WINDOW": "29360129", "X": "556", "Y": "52"}, "ok": true}
+wrote task-7-linux-arm64-attempt-2-preset-keyboard.png 59970
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: finish
+{"ok": true}

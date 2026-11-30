@@ -1,0 +1,224 @@
+--- a/crates/block-launcher/Cargo.toml
++++ b/crates/block-launcher/Cargo.toml
+@@ -30,11 +30,11 @@
+ flate2.workspace = true
+ tar.workspace = true
+ fs2.workspace = true
++same-file = "1"
+ tempfile.workspace = true
+ interprocess.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies]
+-same-file = "1"
+ widestring = "1"
+ 
+ [target.'cfg(unix)'.dependencies]
+--- a/crates/block-launcher/src/persistence/operation_namespace.rs
++++ b/crates/block-launcher/src/persistence/operation_namespace.rs
+@@ -1,6 +1,6 @@
+ //! First creation only. No caller may use an existing directory as evidence of ownership.
+ use super::{CACHE_TREES, JOURNAL, Locations, lock};
+-use crate::catalog::Catalog;
++use crate::catalog::{Catalog, normalize_directory};
+ use anyhow::{Context as _, Result, ensure};
+ use std::{fs, io::ErrorKind, path::Path};
+ 
+@@ -10,8 +10,8 @@
+ /// Returns no capability for writing, reopening or recovering operations.
+ ///
+ /// # Errors
+-/// Supports only an empty catalog with default locations and no materialized
+-/// library or cache trees. Refuses busy storage, migration and existing destinations.
++/// Refuses active storage leases, migration state, invalid or overlapping locations,
++/// and every existing destination. Never moves or adopts existing data.
+ pub fn create_operation_namespace(root: &Path) -> Result<()> {
+     let catalog = Catalog::open(root)?;
+     let root = catalog.root();
+@@ -23,28 +23,20 @@
+     }
+     // All ordinary catalog writers require a shared storage lease. The validated
+     // snapshot stays current after its catalog lock is released and through mkdir.
+-    ensure!(
+-        catalog.snapshot()?.instances.is_empty(),
+-        "First creation requires an empty game catalog"
+-    );
+-    let locations = Locations::load(root)?;
+-    ensure!(
+-        locations.library.is_none() && locations.cache.is_none(),
+-        "First creation requires default storage locations"
+-    );
+-    // No arbitrary selected paths remain. The default protected trees are
+-    // distinct siblings of NAME; prove each entry is absent, without following
+-    // links or drawing conclusions about containment of existing directories.
+-    for path in std::iter::once(locations.library(root))
+-        .chain(CACHE_TREES.iter().map(|name| root.join(name)))
+-    {
+-        match fs::symlink_metadata(path) {
+-            Err(error) if error.kind() == ErrorKind::NotFound => {}
+-            Err(error) => return Err(error.into()),
+-            Ok(_) => anyhow::bail!("First creation requires unprovisioned storage trees"),
+-        }
++    let snapshot = catalog.snapshot()?;
++    let locations = Locations::load(root)?.validate(root)?;
++    disjoint(root, &locations.library(root))?;
++    let cache = locations.cache(root);
++    if cache != root {
++        disjoint(root, &cache)?;
+     }
+-    locations.validate(root)?;
++    for tree in CACHE_TREES {
++        disjoint(root, &cache.join(tree))?;
++    }
++    for instance in snapshot.instances {
++        disjoint(root, &instance.game_directory)?;
++        disjoint(root, &instance.resource_directory)?;
++    }
+     let mut directory = fs::DirBuilder::new();
+     #[cfg(unix)]
+     std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
+@@ -53,5 +45,39 @@
+         .context("Operation namespace was not created; existing paths are never adopted")
+ }
+ 
++// The candidate is a single, necessarily absent child. An existing directory
++// can contain it only if it contains the data root. A prospective path can lie
++// below it only if its first missing component is that child of the data root.
++fn disjoint(root: &Path, directory: &Path) -> Result<()> {
++    let path = normalize_directory(directory)?;
++    let mut existing = path.as_path();
++    while !existing.try_exists()? {
++        existing = existing.parent().context("Missing storage ancestor")?;
++    }
++    if existing == path {
++        for ancestor in root.ancestors() {
++            ensure!(
++                !same_file::is_same_file(existing, ancestor)?,
++                "Operation namespace overlaps a configured directory"
++            );
++        }
++    } else if same_file::is_same_file(existing, root)? {
++        let first = path
++            .strip_prefix(existing)?
++            .iter()
++            .next()
++            .context("Missing planned directory")?;
++        // No filesystem identity exists for this component yet. Refuse ambiguous
++        // spellings (including short names and non-ASCII folding) at this boundary.
++        ensure!(
++            first.to_str().is_some_and(|s| s.is_ascii()
++                && !s.contains(['~', ':', '\\'])
++                && !s.trim_end_matches([' ', '.']).eq_ignore_ascii_case(NAME)),
++            "Operation namespace overlaps or aliases a planned directory"
++        );
++    }
++    Ok(())
++}
++
+ #[cfg(test)]
+ mod tests;
+--- a/crates/block-launcher/src/persistence/operation_namespace/tests.rs
++++ b/crates/block-launcher/src/persistence/operation_namespace/tests.rs
+@@ -9,47 +9,30 @@
+ }
+ 
+ #[test]
+-fn creates_once_in_unprovisioned_default_storage() -> Result<()> {
+-    let temp = tempfile::tempdir()?;
+-    let root = temp.path();
+-    save_locations(root, &Locations::default())?;
+-    let settings = fs::read(root.join("block.toml"))?;
+-    create_operation_namespace(root)?;
+-    let private = root.join(".block-operations-v1");
+-    assert!(fs::read_dir(&private)?.next().is_none());
+-    assert!(create_operation_namespace(root).is_err());
+-    assert_eq!(fs::read(root.join("block.toml"))?, settings);
+-    Ok(())
+-}
+-
+-#[test]
+-fn declines_unused_custom_locations_and_materialized_default_trees() -> Result<()> {
+-    let temp = tempfile::tempdir()?;
+-    let root = temp.path().join("control");
+-    for locations in [
+-        Locations {
+-            library: Some(temp.path().join("games")),
+-            ..Locations::default()
+-        },
+-        Locations {
+-            cache: Some(temp.path().join("downloads")),
+-            ..Locations::default()
+-        },
+-    ] {
+-        save_locations(&root, &locations)?;
++fn creates_once_at_control_root_without_changing_games_or_settings() -> Result<()> {
++    for custom in [false, true] {
++        let temp = tempfile::tempdir()?;
++        let catalog = Catalog::open(temp.path().join("control"))?;
++        let root = catalog.root();
++        let locations = Locations {
++            library: custom.then(|| temp.path().join("games")),
++            cache: custom.then(|| temp.path().join("cache")),
++            ..Locations::default()
++        };
++        save_locations(root, &locations)?;
++        let game = catalog.create_instance("Ordinary".into(), "1.20.6".into(), None, None)?;
++        let save = game.game_directory.join("world.txt");
++        fs::write(&save, b"played")?;
+         let settings = fs::read(root.join("block.toml"))?;
+-        assert!(create_operation_namespace(&root).is_err());
+-        assert!(!root.join(NAME).try_exists()?);
++
++        create_operation_namespace(root)?;
++        let private = root.join(NAME);
++        assert!(private.is_dir());
++        assert!(fs::read_dir(&private)?.next().is_none());
++        assert!(create_operation_namespace(root).is_err());
+         assert_eq!(fs::read(root.join("block.toml"))?, settings);
+-    }
+-    save_locations(&root, &Locations::default())?;
+-    for name in ["instances", "objects"] {
+-        let existing = root.join(name);
+-        fs::create_dir(&existing)?;
+-        assert!(create_operation_namespace(&root).is_err());
+-        assert!(!root.join(NAME).try_exists()?);
+-        assert!(fs::read_dir(&existing)?.next().is_none());
+-        fs::remove_dir(existing)?;
++        assert_eq!(fs::read(save)?, b"played");
++        assert_eq!(catalog.snapshot()?.instances[0].id, game.id);
+     }
+     Ok(())
+ }
+@@ -145,8 +128,10 @@
+     Ok(())
+ }
+ 
+-#[test]
+-fn populated_catalog_denies_first_creation_but_preserves_ordinary_games() -> Result<()> {
++#[cfg(unix)]
++#[test]
++fn checks_resource_ancestors_and_live_aliases_before_creation() -> Result<()> {
++    use std::os::unix::fs::symlink;
+     let temp = tempfile::tempdir()?;
+     let catalog = Catalog::open(temp.path().join("control"))?;
+     let root = catalog.root();
+@@ -162,13 +147,18 @@
+         },
+     )?;
+     fs::write(resources.join("world.txt"), b"preserve")?;
++    let old = temp.path().join("retained");
++    fs::rename(&resources, &old)?;
++    symlink(temp.path().canonicalize()?, &resources)?;
+     let settings = fs::read(root.join("block.toml"))?;
+     assert!(create_operation_namespace(root).is_err());
+     assert_eq!(fs::read(root.join("block.toml"))?, settings);
+     assert!(!root.join(NAME).try_exists()?);
+-    assert_eq!(fs::read(resources.join("world.txt"))?, b"preserve");
++    assert_eq!(fs::read(old.join("world.txt"))?, b"preserve");
++    fs::remove_file(&resources)?;
++    fs::rename(old, &resources)?;
+     assert_eq!(catalog.snapshot()?.instances[0].id, game.id);
+-    catalog.save_instance(&game.id, InstanceConfiguration::from(&game))
++    create_operation_namespace(root)
+ }
+ 
+ #[cfg(unix)]

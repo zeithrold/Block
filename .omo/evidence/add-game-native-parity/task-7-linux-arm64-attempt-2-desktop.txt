@@ -1,0 +1,57 @@
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: start
+ISOLATED_DISK before_launch library /var/tmp/block-r7-a2-o7kiie4n/data/games cache /var/tmp/block-r7-a2-o7kiie4n/data/qa-cache library_entries 0 recents [] accounts 0
+ORDINARY_LAUNCH /var/tmp/block-r7-a2-o7kiie4n/block --data-dir /var/tmp/block-r7-a2-o7kiie4n/data
+APP_PID 35823
++ xdotool search --sync --onlyvisible --pid 35823
+OFFLINE_FIXTURE_CONNECT Mojang_version_catalog
+OFFLINE_FIXTURE_REPLIED_403_NO_UPSTREAM Mojang_version_catalog
+RUNNING_SHA256_MATCH a85265b0d8279b0ca8e592528c667ba4b0ed51fb14584346615ae4ace62c78f9 29360129
++ xdotool windowactivate --sync 29360129
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+APP_STORAGE_ACQUIRE_AND_FIXTURE_OBSERVED /var/tmp/block-r7-a2-o7kiie4n/data/qa-cache/metadata
+CONTROL_READY 29360129 first action must be shot on exact window
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool getwindowgeometry --shell 29360129
++ spectacle -b -n -a -e -S -o /var/tmp/block-r7-a2-o7kiie4n/overview.png
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+SCREENSHOT overview png (362, 722) x11_geometry {'WINDOW': '29360129', 'X': '556', 'Y': '52', 'WIDTH': '402', 'HEIGHT': '762', 'SCREEN': '0'}
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool mousemove --window 29360129 170 320 click 1
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool getwindowgeometry --shell 29360129
++ spectacle -b -n -a -e -S -o /var/tmp/block-r7-a2-o7kiie4n/game-choice.png
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+SCREENSHOT game-choice png (362, 722) x11_geometry {'WINDOW': '29360129', 'X': '556', 'Y': '52', 'WIDTH': '402', 'HEIGHT': '762', 'SCREEN': '0'}
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool mousemove --window 29360129 172 202 click 1
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool getwindowgeometry --shell 29360129
++ spectacle -b -n -a -e -S -o /var/tmp/block-r7-a2-o7kiie4n/preset-draft.png
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+SCREENSHOT preset-draft png (362, 722) x11_geometry {'WINDOW': '29360129', 'X': '556', 'Y': '52', 'WIDTH': '402', 'HEIGHT': '762', 'SCREEN': '0'}
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool key Tab
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool getwindowgeometry --shell 29360129
++ spectacle -b -n -a -e -S -o /var/tmp/block-r7-a2-o7kiie4n/preset-keyboard.png
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+SCREENSHOT preset-keyboard png (362, 722) x11_geometry {'WINDOW': '29360129', 'X': '556', 'Y': '52', 'WIDTH': '402', 'HEIGHT': '762', 'SCREEN': '0'}
+ISOLATED_DISK after_native_actions library /var/tmp/block-r7-a2-o7kiie4n/data/games cache /var/tmp/block-r7-a2-o7kiie4n/data/qa-cache library_entries 0 recents [] accounts 0
+OFFLINE_FIXTURE_REQUESTS ['Mojang_version_catalog']
+OWNED_APP_REAPED -15
+FIXTURE_STOPPED
+OWNED_APP_LOG_BYTES 0
+OWNED_ROOT_ABSENT True
+DESKTOP_TERMINAL_EXIT 0

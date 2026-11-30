@@ -1,0 +1,13 @@
+PASS absent catalog: no schema or persisted count; effective default count 0
+PASS explicit schema-2 empty catalog: persisted count 0
+PASS benign synthetic nested nonempty counterexample: historical top-level check misses it; revised check rejects count 1
+PASS rejected catalog scalar: malformed catalog envelope: expected exactly schema_version and snapshot
+PASS rejected missing schema: malformed catalog envelope: expected exactly schema_version and snapshot
+PASS rejected unsupported schema: malformed or unsupported catalog schema; expected integer 2
+PASS rejected wrong schema type: malformed or unsupported catalog schema; expected integer 2
+PASS rejected missing snapshot: malformed catalog envelope: expected exactly schema_version and snapshot
+PASS rejected snapshot scalar: malformed catalog.snapshot: expected exactly instances
+PASS rejected missing instances: malformed catalog.snapshot: expected exactly instances
+PASS rejected instances table: malformed catalog.snapshot.instances: expected array
+PASS rejected non-table record: malformed catalog.snapshot.instances: expected instance tables
+PASS rejected unexpected snapshot field: malformed catalog.snapshot: expected exactly instances

@@ -1,0 +1,45 @@
+# Source association re-gate — November 28, 2026
+
+**recommendation: APPROVE — repaired, unwired matcher and adjacent tests only.** **blockers: none.** The prior SC-3 rejection is closed. Both regressions went red on the prior logic and green on the repaired checkout. The repair changes the reason returned for a multiply blocked row, not its eligibility.
+
+**originalIntent:** Review all source evidence before selection without guessing an unnamed version or disabling an independently bound sibling. **desiredOutcome:** Identical conflicts yield the same unavailable reason in either launcher-document slot order. **userOutcomeReview:** A reused key consistently outranks a private claim; a private claim consistently outranks an ordinary disagreement. The sibling and unrelated rows keep their previous decisions. This is a matcher result, not a displayed message, copied file or accepted import.
+
+## Replay of the two rejected cases
+
+| Complete document facts | Prior `a`, original / swapped slots | Repaired `a`, original / swapped slots | Eligibility control |
+|---|---|---|---|
+| `a → versions/a` shares a key with unnamed `.`; an additional unnamed record claims `versions/a`. `b` has its own `versions/b` association. | `ReusedKey` / `PrivateClaim` | **`ReusedKey` / `ReusedKey`** | `a` blocked, `b → VersionDirectory`. |
+| Two ordinary records map `a` to `.` and `versions/a`; a separate unnamed record claims `versions/a`. | `Disagreement` / `PrivateClaim` | **`PrivateClaim` / `PrivateClaim`** | `a` blocked. In the prior gate's ZIP shape, `b` is unbound with local options and remains `CompetingLocalData`; in the adjacent regression it is independently bound and remains `VersionDirectory`. |
+
+The baseline was independently reconstructed **in memory**: reversing only the repair's `decide` hunk and re-inlining the first two adjacent tests reproduced the rejected full owner SHA-256 `a20dfb49dd814607dbfa135d8005683dafc9b405f1b4e0c4e2c25fc301732cfd`. The baseline build paired that verified old logic with the current adjacent tests. Both `outranks` tests failed at `source_association_tests.rs:124` showing the actual prior pairs above (exit 101). Both independent ZIP regression probes also failed for the expected reason on the baseline (exit 101). On the repair, all four adjacent tests, all four decoder tests and all three independent ZIP probes passed (11/11; all filters exited 0).
+
+The independent replay admitted a benign six-row ZIP via the actual `archive::session::Session::fresh` for each slot placement. A disposable accessor obtained the enumerated rows, validated entries and complete, length-checked bytes of the two exact root members from that session. A namesake outside `Game` did not participate. The matrix crossed both document orders with both candidate orders and looked up outputs by each archive's own exact candidate keys, not by row position or digest equality across repacks.
+
+## Sensitivity and unchanged behavior
+
+- **Settled pair:** Removing only the additional claim leaves `a → ReusedKey` and `b → VersionDirectory`. Changing the unnamed same-key `.` to `versions/b` instead blocks both with `ReusedKey`. An unnamed `./` stops the inventory as `UnattributedConflict` rather than receiving the exception.
+- **Ordinary private claim:** An unnamed record under a different key claiming `versions/b` yields `b → PrivateClaim` and leaves `a → VersionDirectory`. A standalone foreign claim on `versions/a` yields `PrivateClaim`; two disagreeing ordinary mappings alone still yield `Disagreement`.
+- **Source and eligibility controls:** An explicit empty `.minecraft` directory and an implicit one containing `options.txt` both yielded `VersionMinecraftDirectory` when named. A similarly prefixed sibling was not evidence of the requested tree (`DirectoryAbsent`). Across conflict fixtures, the parent and `c` remained shared; `d`'s unbound outer local options blocked shared fallback; target-blocked `e` remained `CandidateBlocked`. A truncated recognized document rejected the whole inventory in either slot. The independent controls passed on both the prior and repaired owners.
+- **Evidence boundary:** The observer supplied the two `Tree` values from exact indexed directories/descendants and recognized only the benign fixture's direct regular `options.txt` as mutable. This is evidence for these fixture inputs, **not** a production projector or proof that a future caller supplies a complete scan. No extraction was performed.
+
+## Source, review and build evidence
+
+Read the full `task-4-source-association-repair.md`, prior `task-4-source-association-gate.md`, source-capacity contract SC-2–4, repaired `crates/block-launcher/src/modpack/batch/source_association.rs` and adjacent `source_association_tests.rs`. Compared against the original escalation/implementation, rejected owner and checked decoder `batch/profile_evidence.rs`. At `source_association.rs:117–151`, three monotonic conflict flags accumulate before the reason is chosen. With disagreement absent, all matching ordinary facts agree, so retaining the last cannot select a different location. Attribution, blocked-target guard and fallback match the prior owner; the digest reconstruction also verifies the move of the two older tests, not just their names.
+
+Direct `programming` / `remove-ai-slops` review: **retain all four tests.** The two moved tests distinguish shared fallback and pair scope; the two additions distinguish separate conflict priorities on observable typed results and independently turn red on the rejected logic. Their shared two-slot helper is test-only. No excessive/useless, deletion-only, removal-verification, tautological or implementation-mirroring test; no new parser, normalizer, extraction, dependency or production test seam. The production change stays in the decision owner. Scoped `rustfmt --edition 2024 --check` passed for both files; `check-test-junk.ts` reported no findings. Counts including Rust attributes: 155 nonblank/noncomment owner lines, 125 test lines, both below 250.
+
+Fresh builds: ARM64 macOS 27.0.1 (26A434), `rustc 1.99.0 (b940084d7 2026-09-28)`, `CARGO_NET_OFFLINE=true`, private `TMPDIR`; `rustc --edition=2024 --test -C debuginfo=0 -L dependency=<checkout>/target/debug/deps [27 --extern] -o <private executable> -`, tests serial. In-memory module wiring only. All 27 cached rlibs were selected by the launcher test fingerprint; dep-info identified 26 direct registry archives whose checksums matched `Cargo.lock`, plus local `block_download`. No dependency resolution. Only compiler warning: unused `Header::reopen` in the unwired operation sibling.
+
+| Build | Stdin SHA-256 | Fresh executable SHA-256 |
+|---|---|---|
+| Prior logic with current tests | `1a8aebe088f4094b6bfad2af51288d479077be6ff38c8a34904d562437f2bc77` | `3b6ce6c621f399ab151ec8f7bc9176116f092585f01e0e295c822c36ac5d801d` |
+| Actual repaired checkout | `88d4737a707b1006e1e693d5b4b96d3cd349f84610387c8103e9a75667967162` | `a3429dcc22afe44500386ac317f3680fff62daeab6787ffd22141105301b2c0d` |
+
+## Preservation, teardown and limits
+
+- Before and after: every one of 22 distinct paths in `.omo/evidence/add-game-native-parity/task-3-target-evidence-reviewed-manifest.sha256` matched (manifest `2255ed2831dd452729e6223c9d0d5e497f766cb76a28077f45768d287f03d82a`). All five batch siblings (`operation.rs`, `budget.rs`, `capacity.rs`, `copy.rs`, `profile_evidence.rs`) matched their individual `task-4-profile-evidence-regate.md` hashes. Search throughout `crates` outside the two reviewed sources found neither `mod batch` nor `source_association`; protected `modpack/mod.rs` is unchanged. The adjacent test declaration is `#[cfg(test)]`.
+- Repaired owner `6460372f4b9fc8d450075e7ca6696fa945e8d27a86abd944c6cbc13c112078e1`; adjacent tests `1d60d42949224a516ce5f3d7b108f73db8ebf6756c30e9c2f9f3251c5bbcea42`. `Cargo.lock` `bc8a4f8829837f849cb66700436d45a916df9816a9b7a21459d13bbbfaf926e1`; `target/debug/.fingerprint/block-launcher-c9b76f06690073ff/test-lib-block_launcher.json` `8cb7a2259d1cc8cc44ab2c8df22029a5557c9c43f58b69989090751e7ff4a28d`. Original escalation `task-4-source-association-claim.md` unchanged.
+- Removed both binaries, 20 fixture ZIPs and `/private/tmp/row4-assoc-regate.31AEID`; verified directory absent. Observed task-owned `caffeinate -i -t 900` PID 85353 holding `PreventUserIdleSystemSleep`; released only that PID. Final `ps` exited 1 with no row; `pmset -g assertions` exited 0 with no assertion for it.
+- **Exact gaps:** The repair receipt discusses test scope, source review and junk scanning but is not a separate code-review report explicitly covering both skills' entire overfit checklist; no separate notepad was supplied. The direct pass and observed replay are recorded above. No workspace-wide build, other host, GUI, user data, product edit, Git operation, additional checkout or integrated acceptance. SDK status returned `ULW_LOOP_PLAN_MISSING`; this requested evidence file is the only retained write.
+
+**Terminal verdict: APPROVE — SC-3 repair verified; no row acceptance.**

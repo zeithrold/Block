@@ -1,0 +1,49 @@
+$ ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oUpdateHostKeys=no -oClearAllForwardings=yes -oForwardAgent=no -oForwardX11=no -oConnectTimeout=6 -oServerAliveInterval=4 -oServerAliveCountMax=2 "$LINUX_ARM64_SSH" "timeout 14s bash -s" << remote-readonly-script
+set -eu
+export GIT_MASTER=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+uname -sm
+cd "$HOME/block-test-src"
+GIT_MASTER=1 git -c core.fsmonitor=false rev-parse --show-toplevel
+GIT_MASTER=1 git -c core.fsmonitor=false rev-parse --verify HEAD
+GIT_MASTER=1 git -c core.fsmonitor=false rev-parse 'HEAD^{tree}'
+s=$(GIT_MASTER=1 git -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all); if [ -z "$s" ]; then echo checkout_clean; else echo checkout_dirty; fi
+[ -w . ] && echo root_writable || echo root_not_writable
+[ ! -e .git/index.lock ] && echo no_index_lock || echo index_lock_present
+python3 - <<'REMOTE'
+import os,pathlib
+root=os.getcwd(); found=[]
+for p in pathlib.Path('/proc').iterdir():
+ if not p.name.isdecimal() or int(p.name) in (os.getpid(),os.getppid()): continue
+ try:
+  name=(p/'comm').read_text().strip()
+  cwd=os.readlink(p/'cwd')
+  exe=os.readlink(p/'exe')
+  if any(x==root or x.startswith(root+'/') for x in (cwd,exe)): found.append((p.name,name))
+ except (FileNotFoundError,PermissionError,ProcessLookupError): pass
+print('visible_checkout_processes:',found)
+REMOTE
+for exe in cua-driver spectacle xdotool xwininfo xprop kscreen-doctor qdbus wl-copy; do if command -v "$exe" >/dev/null; then echo "$exe=present"; else echo "$exe=absent"; fi; done
+if [ -x "$HOME/.cargo/bin/cargo" ]; then "$HOME/.cargo/bin/cargo" --version; else command -v cargo || :; fi
+loginctl list-sessions --no-legend | while read -r id rest; do loginctl show-session "$id" -p Type -p Remote -p Active -p LockedHint -p State -p Class | tr '\n' ' '; echo; done
+
+Linux aarch64
+/home/zeithrold/block-test-src
+31ec17b848c7f1605c8a28f2883c2ac18fea90fa
+0cf2e282078c4a52b25170ef6d09d074ce47f0c8
+checkout_clean
+root_writable
+no_index_lock
+visible_checkout_processes: []
+cua-driver=absent
+spectacle=present
+xdotool=present
+xwininfo=present
+xprop=present
+kscreen-doctor=present
+qdbus=absent
+wl-copy=absent
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+Remote=no Type=wayland Class=user Active=yes State=active LockedHint=no 
+Remote=no Type=unspecified Class=manager Active=yes State=active LockedHint=no 
+Remote=yes Type=tty Class=user Active=yes State=active LockedHint=no 
+ssh_exit=0

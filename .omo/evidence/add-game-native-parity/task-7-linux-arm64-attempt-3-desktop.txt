@@ -1,0 +1,50 @@
+$ bounded strict ssh "$LINUX_ARM64_SSH" < exact native desktop runner, mode: start
+ISOLATED_DISK before_launch {"account_count": 0, "block_toml_sha256": "447ab5e15760a972f24f008862dca76fa98a17e3274d937c73042f6f0b8c9401", "cache": "/var/tmp/block-r7-a3-2du9cqn7/data/qa-cache", "catalog_state": "absent", "effective_instance_count": 0, "instance_count_on_disk": null, "library": "/var/tmp/block-r7-a3-2du9cqn7/data/games", "library_entries": 0, "recent_versions": [], "recents_field_present": false, "schema_version": null}
+ORDINARY_LAUNCH /var/tmp/block-r7-a3-2du9cqn7/block --data-dir /var/tmp/block-r7-a3-2du9cqn7/data
+APP_PID 45331
++ xdotool search --sync --onlyvisible --pid 45331
+OFFLINE_FIXTURE_CONNECT Mojang_version_catalog
+OFFLINE_FIXTURE_REPLIED_403_NO_UPSTREAM Mojang_version_catalog
+RUNNING_SHA256_MATCH 2882340c1e5f02c35c2b8e7954672f51680577ea3c19338891d99509a0651dee 29360129
++ xdotool windowactivate --sync 29360129
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+APP_STORAGE_ACQUIRE_AND_FIXTURE_OBSERVED /var/tmp/block-r7-a3-2du9cqn7/data/qa-cache/metadata
+ISOLATED_DISK live_before_pointer_input {"account_count": 0, "block_toml_sha256": "447ab5e15760a972f24f008862dca76fa98a17e3274d937c73042f6f0b8c9401", "cache": "/var/tmp/block-r7-a3-2du9cqn7/data/qa-cache", "catalog_state": "absent", "effective_instance_count": 0, "instance_count_on_disk": null, "library": "/var/tmp/block-r7-a3-2du9cqn7/data/games", "library_entries": 0, "recent_versions": [], "recents_field_present": false, "schema_version": null}
+CONTROL_READY 29360129 first action must be shot on exact window
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool getwindowgeometry --shell 29360129
++ spectacle -b -n -a -e -S -o /var/tmp/block-r7-a3-2du9cqn7/overview.png
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+SCREENSHOT overview png (362, 722) x11_geometry {'WINDOW': '29360129', 'X': '556', 'Y': '52', 'WIDTH': '402', 'HEIGHT': '762', 'SCREEN': '0'}
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool mousemove --window 29360129 170 320 click 1
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool getwindowgeometry --shell 29360129
++ spectacle -b -n -a -e -S -o /var/tmp/block-r7-a3-2du9cqn7/game-choice.png
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+SCREENSHOT game-choice png (362, 722) x11_geometry {'WINDOW': '29360129', 'X': '556', 'Y': '52', 'WIDTH': '402', 'HEIGHT': '762', 'SCREEN': '0'}
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool mousemove --window 29360129 172 202 click 1
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
++ xdotool getwindowgeometry --shell 29360129
++ spectacle -b -n -a -e -S -o /var/tmp/block-r7-a3-2du9cqn7/unsaved-draft.png
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+SCREENSHOT unsaved-draft png (362, 722) x11_geometry {'WINDOW': '29360129', 'X': '556', 'Y': '52', 'WIDTH': '402', 'HEIGHT': '762', 'SCREEN': '0'}
++ xdotool getwindowpid 29360129
++ xdotool getactivewindow
+ISOLATED_DISK live_after_unsaved_draft {"account_count": 0, "block_toml_sha256": "447ab5e15760a972f24f008862dca76fa98a17e3274d937c73042f6f0b8c9401", "cache": "/var/tmp/block-r7-a3-2du9cqn7/data/qa-cache", "catalog_state": "absent", "effective_instance_count": 0, "instance_count_on_disk": null, "library": "/var/tmp/block-r7-a3-2du9cqn7/data/games", "library_entries": 0, "recent_versions": [], "recents_field_present": false, "schema_version": null}
+OFFLINE_FIXTURE_REQUESTS ['Mojang_version_catalog']
+OWNED_APP_REAPED -15
+FIXTURE_STOPPED
+OWNED_APP_LOG_BYTES 0
+OWNED_ROOT_ABSENT True
+DESKTOP_TERMINAL_EXIT 0

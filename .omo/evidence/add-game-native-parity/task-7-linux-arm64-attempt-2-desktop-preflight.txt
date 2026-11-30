@@ -1,0 +1,37 @@
+$ bounded strict SSH "$LINUX_ARM64_SSH" "timeout 13s bash -s" << remote-readonly-script
+BASES='[["crates/block-launcher/src/install/fabric.rs", "5ac97ffb4b67061829768c3bcbccfb5c4733c766a402965e193eacc4c711f392"], ["crates/block-launcher/src/install/forge.rs", "9a8da71b90e72291de53d144fe66e41bd9e7a550f40dfb27a9e8bcd958979a94"], ["crates/block-launcher/src/install/forge_tests.rs", "d2ddedb71434a4325084714830ba591aa5451f0af5e25e5104772b51101ff643"], ["crates/block-launcher/src/install/neoforge.rs", "4cc9a073be4c21381bb64e8e34be5198c26013764ab63e13b6ff92afaa2d065f"], ["crates/block-launcher/src/install/neoforge_tests.rs", "cb917b96a52f84a6522008c4f98dbbd31421de53c4c3cff333b6f2ba63c0339d"], ["crates/block-ui/src/controls/select_catalog_tests.rs", "97e2b971a00e172643aff6f6b4b33cf877b37dc2882151ab0cabc3c4fe8857ea"], ["crates/block-ui/src/games/game_wizard.rs", "5a03784fb8571b345e30aaf5150e7db7f4de7d5fc91350a83ac7b4a9c5eae956"], ["crates/block-ui/src/games/game_wizard_tests.rs", "6fb995f375ece4e12abbf19da814e58b0c30eb7af4f2566b7a3067d8438d2222"], ["crates/block-ui/src/games/modpack_import.rs", "2b02862ec7bdf19e4a4b162814054926f4efe54f76c52603e8a1d8d6d5d327fe"], ["crates/block-ui/src/runtime/engine.rs", "eb88683d1c9e581bd18e8a51ba448ded64d5fe822c89389e4a8111e9d0a3a9a6"], ["crates/block-ui/src/runtime/scenarios.rs", "62d19351173615d6577b48a05ae36d43d445a75f9e66cce7f3fad4e830d703f7"], ["crates/block-ui/src/settings/appearance.rs", "7eaa223e4cbe135ed0dbc201935a8df291eabe4081168d02ac073fcf44ad7e37"], ["crates/block-ui/src/setup/first_run.rs", "1b6584e7814253a1d2aab88cf68cc424f50a4bd72b8bd673db21199c5095fb14"], ["crates/block-ui/src/setup/first_run_tests.rs", "1299c1c10d0a6de6dd1bddf45aed448748994b2ce9c3ebfc933db3dc94bc84b5"]]'; export BASES
+set -eu
+cd "$HOME/block-test-src"
+python3 - <<'REMOTE'
+import os,hashlib,json,pathlib,stat
+root=pathlib.Path.cwd()
+for rel,want in json.loads(os.environ['BASES']):
+ p=root/rel
+ assert p.resolve(strict=True)==p and p.is_file() and not p.is_symlink() and p.stat().st_nlink==1
+ assert stat.S_IMODE(p.stat().st_mode)==0o644 and os.access(p,os.W_OK) and os.access(p.parent,os.W_OK|os.X_OK)
+ assert hashlib.sha256(p.read_bytes()).hexdigest()==want
+ print(rel, 'base_hash_match writable regular_single_link')
+REMOTE
+for exe in xmessage xdotool spectacle; do command -v "$exe"; done
+python3 - <<'REMOTE'
+import pathlib,os,subprocess
+uid=os.getuid(); verified=[]
+for p in pathlib.Path('/proc').iterdir():
+ if not p.name.isdecimal(): continue
+ try:
+  if p.stat().st_uid!=uid or (p/'comm').read_text().strip()!='Xwayland': continue
+  a=(p/'cmdline').read_bytes().decode().split('\0'); display=next(x for x in a if x.startswith(':') and x[1:].isdigit()); auth=a[a.index('-auth')+1]
+  e=dict(os.environ,DISPLAY=display,XAUTHORITY=auth)
+  r=subprocess.run(['xdotool','getdisplaygeometry'],env=e,capture_output=True,text=True,timeout=3)
+  verified.append((display,r.returncode,r.stdout.strip())); print('Xwayland geometry:',verified[-1]); assert r.returncode==0
+ except (FileNotFoundError,PermissionError,ProcessLookupError): pass
+assert len(verified)==1
+REMOTE
+printf '%s\n' 'Installed Spectacle desktop registration (authorization metadata only):'
+for p in /usr/share/applications/org.kde.spectacle.desktop "$HOME/.local/share/applications/org.kde.spectacle.desktop"; do if [ -f "$p" ]; then grep -E '^(Exec|X-KDE-DBUS-Restricted-Interfaces)=' "$p" || :; fi; done
+QT_QPA_PLATFORM=offscreen spectacle --help
+
+Traceback (most recent call last):
+  File "<stdin>", line 6, in <module>
+AssertionError
+ssh_exit=1

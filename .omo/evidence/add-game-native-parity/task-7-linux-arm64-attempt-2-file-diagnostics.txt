@@ -1,0 +1,107 @@
+$ bounded strict SSH "$LINUX_ARM64_SSH" "timeout 13s bash -s" << remote-readonly-script
+BASES='[["crates/block-launcher/src/install/fabric.rs", "5ac97ffb4b67061829768c3bcbccfb5c4733c766a402965e193eacc4c711f392"], ["crates/block-launcher/src/install/forge.rs", "9a8da71b90e72291de53d144fe66e41bd9e7a550f40dfb27a9e8bcd958979a94"], ["crates/block-launcher/src/install/forge_tests.rs", "d2ddedb71434a4325084714830ba591aa5451f0af5e25e5104772b51101ff643"], ["crates/block-launcher/src/install/neoforge.rs", "4cc9a073be4c21381bb64e8e34be5198c26013764ab63e13b6ff92afaa2d065f"], ["crates/block-launcher/src/install/neoforge_tests.rs", "cb917b96a52f84a6522008c4f98dbbd31421de53c4c3cff333b6f2ba63c0339d"], ["crates/block-ui/src/controls/select_catalog_tests.rs", "97e2b971a00e172643aff6f6b4b33cf877b37dc2882151ab0cabc3c4fe8857ea"], ["crates/block-ui/src/games/game_wizard.rs", "5a03784fb8571b345e30aaf5150e7db7f4de7d5fc91350a83ac7b4a9c5eae956"], ["crates/block-ui/src/games/game_wizard_tests.rs", "6fb995f375ece4e12abbf19da814e58b0c30eb7af4f2566b7a3067d8438d2222"], ["crates/block-ui/src/games/modpack_import.rs", "2b02862ec7bdf19e4a4b162814054926f4efe54f76c52603e8a1d8d6d5d327fe"], ["crates/block-ui/src/runtime/engine.rs", "eb88683d1c9e581bd18e8a51ba448ded64d5fe822c89389e4a8111e9d0a3a9a6"], ["crates/block-ui/src/runtime/scenarios.rs", "62d19351173615d6577b48a05ae36d43d445a75f9e66cce7f3fad4e830d703f7"], ["crates/block-ui/src/settings/appearance.rs", "7eaa223e4cbe135ed0dbc201935a8df291eabe4081168d02ac073fcf44ad7e37"], ["crates/block-ui/src/setup/first_run.rs", "1b6584e7814253a1d2aab88cf68cc424f50a4bd72b8bd673db21199c5095fb14"], ["crates/block-ui/src/setup/first_run_tests.rs", "1299c1c10d0a6de6dd1bddf45aed448748994b2ce9c3ebfc933db3dc94bc84b5"]]'; export BASES
+set -eu
+cd "$HOME/block-test-src"
+printf 'umask='; umask
+python3 - <<'REMOTE'
+import os,hashlib,json,pathlib,stat
+root=pathlib.Path.cwd(); passed=True
+for rel,want in json.loads(os.environ['BASES']):
+ p=root/rel; a=p.lstat(); reg=stat.S_ISREG(a.st_mode) and p.resolve(strict=True)==p and a.st_nlink==1
+ w=os.access(p,os.W_OK); parent=os.access(p.parent,os.W_OK|os.X_OK); match=reg and hashlib.sha256(p.read_bytes()).hexdigest()==want
+ print(rel, 'mode='+oct(stat.S_IMODE(a.st_mode)), 'owner_matches='+str(a.st_uid==os.getuid()),'regular_single_link='+str(reg),'file_writable='+str(w),'parent_writable='+str(parent),'base_hash_matches='+str(match))
+ passed &= reg and w and parent and match and not (a.st_mode & 0o7111)
+assert passed, 'failed exact base, non-executable regular file or access check'
+REMOTE
+for exe in xmessage xdotool spectacle; do command -v "$exe" || echo "$exe unavailable"; done
+for p in /usr/share/applications/org.kde.spectacle.desktop "$HOME/.local/share/applications/org.kde.spectacle.desktop"; do if [ -f "$p" ]; then grep -E '^(Exec|X-KDE-DBUS-Restricted-Interfaces)=' "$p" || :; fi; done
+QT_QPA_PLATFORM=offscreen spectacle --help
+
+umask=0002
+crates/block-launcher/src/install/fabric.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-launcher/src/install/forge.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-launcher/src/install/forge_tests.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-launcher/src/install/neoforge.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-launcher/src/install/neoforge_tests.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/controls/select_catalog_tests.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/games/game_wizard.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/games/game_wizard_tests.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/games/modpack_import.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/runtime/engine.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/runtime/scenarios.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/settings/appearance.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/setup/first_run.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+crates/block-ui/src/setup/first_run_tests.rs mode=0o664 owner_matches=True regular_single_link=True file_writable=True parent_writable=True base_hash_matches=True
+/usr/bin/xmessage
+/usr/bin/xdotool
+/usr/bin/spectacle
+Exec=/usr/bin/spectacle
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
+Exec=/usr/bin/spectacle -f
+Exec=/usr/bin/spectacle -m
+Exec=/usr/bin/spectacle -a
+Exec=/usr/bin/spectacle -r
+Exec=/usr/bin/spectacle -u
+Exec=/usr/bin/spectacle -R region
+Exec=/usr/bin/spectacle -R screen
+Exec=/usr/bin/spectacle -R window
+Exec=/usr/bin/spectacle -l
+Usage: spectacle [options]
+KDE Screenshot Utility
+
+Options:
+  -h, --help                              Displays help on commandline options.
+  --help-all                              Displays help, including generic Qt
+                                          options.
+  -v, --version                           Displays version information.
+  --author                                Show author information.
+  --license                               Show license information.
+  --desktopfile <file name>               The base file name of the desktop
+                                          entry for this application.
+  -f, --fullscreen                        Capture the entire desktop (default)
+  -m, --current                           Capture the current monitor
+  -a, --activewindow                      Capture the active window
+  -u, --windowundercursor                 Capture the window currently under
+                                          the cursor, including parents of
+                                          pop-up menus
+  -t, --transientonly                     Capture the window currently under
+                                          the cursor, excluding parents of
+                                          pop-up menus
+  -r, --region                            Capture a rectangular region of the
+                                          screen
+  -R, --record <mode>                     Record the screen using the given
+                                          mode. Modes:
+                                          - r, region
+                                          - s, screen
+                                          - w, window
+  -l, --launchonly                        Launch Spectacle without taking a
+                                          screenshot
+  -g, --gui                               Start in GUI mode (default)
+  -b, --background                        Take a screenshot and exit without
+                                          showing the GUI
+  -s, --dbus                              Start in DBus-Activation mode
+  -n, --nonotify                          In background mode, do not pop up a
+                                          notification when the screenshot is
+                                          taken
+  -o, --output <fileName>                 In background mode, save image to
+                                          specified file
+  -d, --delay <delayMsec>                 In background mode, delay before
+                                          taking the shot (in milliseconds)
+  -c, --copy-image                        In background mode, copy screenshot
+                                          image to clipboard, unless -o is also
+                                          used.
+  -C, --copy-path                         In background mode, copy screenshot
+                                          file path to clipboard
+  -w, --onclick                           Wait for a click before taking
+                                          screenshot. Invalidates delay
+  -i, --new-instance                      Starts a new GUI instance of
+                                          spectacle without registering to DBus
+  -p, --pointer                           In background mode, include pointer
+                                          in the screenshot
+  -e, --no-decoration                     In background mode, exclude
+                                          decorations in the screenshot
+  -S, --no-shadow                         In background mode, exclude shadows
+                                          in the screenshot
+  -E, --edit-existing <existingFileName>  Open and edit existing screenshot
+                                          file
+ssh_exit=0
