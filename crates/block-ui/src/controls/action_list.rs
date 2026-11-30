@@ -47,7 +47,7 @@ pub(super) enum ActionDestination {
 #[derive(IntoElement)]
 pub(super) struct ActionRow {
     control: Control,
-    copy: Div,
+    title: Div,
     description: Option<AnyElement>,
     leading: AnyElement,
     trailing: Option<AnyElement>,
@@ -134,19 +134,14 @@ impl ActionRow {
             }
             ActionDestination::Custom => None,
         };
-        let title = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .child(
-                div()
-                    .text_size(px(BODY_FONT_SIZE))
-                    .line_height(px(BODY_LINE_HEIGHT))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(copy.title),
-            );
+        let title = div().child(
+            div()
+                .min_w_0()
+                .text_size(px(BODY_FONT_SIZE))
+                .line_height(px(BODY_LINE_HEIGHT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(copy.title),
+        );
         let description = (!copy.description.is_empty()).then(|| {
             div()
                 .text_size(px(SMALL_FONT_SIZE))
@@ -157,7 +152,7 @@ impl ActionRow {
         });
         Self {
             control,
-            copy: title,
+            title,
             description,
             leading: icon.render(18., palette.foreground).into_any_element(),
             trailing: trailing.map(IntoElement::into_any_element),
@@ -178,6 +173,19 @@ impl ActionRow {
 
     pub(super) fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.control = self.control.track_focus(focus);
+        self
+    }
+
+    /// Place a status beside the title, wrapping below it if space is tight.
+    pub(super) fn title_accessory(mut self, element: impl IntoElement) -> Self {
+        self.title = self
+            .title
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(8.))
+            .gap_y(px(3.))
+            .child(element);
         self
     }
 
@@ -203,7 +211,16 @@ impl RenderOnce for ActionRow {
                     .flex_shrink_0()
                     .child(self.leading),
             )
-            .child(self.copy.children(self.description))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(self.title)
+                    .children(self.description),
+            )
             .children(self.trailing.map(|tail| {
                 div()
                     .flex_shrink_0()

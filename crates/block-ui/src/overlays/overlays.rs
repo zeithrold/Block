@@ -529,6 +529,14 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if self.import_drawer_in_quick_detail(revision) {
+            self.handle(
+                crate::UiAction::ImportGames(crate::import_games::Action::Back),
+                window,
+                cx,
+            );
+            return;
+        }
         let Some(index) = self
             .shell
             .surfaces

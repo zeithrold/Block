@@ -665,10 +665,10 @@
     "zh-Hans": "可导入 %{count} 个游戏",
     "ja": "%{count} 個のゲームをインポートできます"
   },
-  "setup.import.badge": {
-    "en": "%{count} to import",
-    "zh-Hans": "可导入 %{count} 个",
-    "ja": "読み込み可能 %{count}"
+  "setup.game.overview_with_imports": {
+    "en": "%{summary} · %{count} available to import",
+    "zh-Hans": "%{summary} · 可导入 %{count} 个",
+    "ja": "%{summary} · %{count} 件インポート可能"
   },
   "setup.game.pack_pending_summary": {
     "en": "Saved, import pending",

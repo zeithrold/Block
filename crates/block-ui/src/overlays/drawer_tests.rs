@@ -864,6 +864,58 @@ fn import_source_count_uses_label_only_dashes_without_a_pill(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn first_run_quick_details_reverse_to_the_clicked_game(cx: &mut TestAppContext) {
+    let (view, cx, _motion) = fixture(cx, false);
+    view.update(cx, |view, cx| {
+        view.begin_first_run(cx);
+        view.shell.import_games.discovery = None;
+        view.shell.import_games.error = None;
+        let mut one = import_candidate("one");
+        one.resource_directory = "/short".into();
+        let mut two = import_candidate("two");
+        two.resource_directory =
+            format!("/games{}/profile", "/large local game library".repeat(8)).into();
+        view.shell.import_games.report = Some(DiscoveryReport {
+            sources: Vec::new(),
+            candidates: vec![one, two],
+        });
+        cx.notify();
+    });
+    frame(cx, 1000);
+    click(cx, "setup-game");
+    frame(cx, 1000);
+    let root = bounds(cx, "quick-discovery");
+    click(cx, "quick-details-two");
+    animation_frame(cx, 100);
+    let incoming = bounds(cx, "quick-game-detail").left();
+    assert!(incoming > root.left() + px(20.));
+    assert!(bounds(cx, "quick-discovery").left() < root.left());
+    click(cx, "import-header-back");
+    animation_frame(cx, 40);
+    let returning = bounds(cx, "quick-game-detail").left();
+    assert!(returning > incoming);
+    assert_eq!(control_node(cx, "quick-details-two").focused(), Some(true));
+    crate::test_support::press(cx, "enter");
+    cx.run_until_parked();
+    assert!((bounds(cx, "quick-game-detail").left() - returning).abs() < px(1.));
+    animation_frame(cx, 40);
+    assert!(bounds(cx, "quick-game-detail").left() < returning);
+    let clicked_path_height = bounds(cx, "quick-resource-path").size.height;
+    crate::test_support::press(cx, "escape");
+    frame(cx, 1000);
+    assert_eq!(bounds(cx, "quick-discovery"), root);
+    assert_eq!(control_node(cx, "quick-details-two").focused(), Some(true));
+    click(cx, "quick-details-one");
+    frame(cx, 1000);
+    let first_path_height = bounds(cx, "quick-resource-path").size.height;
+    // Plain GPUI text isn't exposed to the snapshot helper. Only two's path wraps.
+    assert!(
+        clicked_path_height > first_path_height,
+        "the second game's rendered resource path must wrap, unlike the first game's path"
+    );
+}
+
+#[gpui::test]
 fn import_policy_pages_slide_in_both_directions(cx: &mut TestAppContext) {
     let (view, cx, _motion) = fixture(cx, false);
     view.update(cx, |view, cx| {
@@ -885,7 +937,15 @@ fn import_policy_pages_slide_in_both_directions(cx: &mut TestAppContext) {
     assert!(bounds(cx, "import-list-content").left() < list.left());
     click(cx, "import-header-back");
     animation_frame(cx, 40);
-    assert!(bounds(cx, "import-policy-instance-name").left() > incoming.left());
+    let returning = bounds(cx, "import-policy-instance-name").left();
+    assert!(returning > incoming.left());
+    assert_eq!(control_node(cx, "import-data-one").focused(), Some(true));
+    crate::test_support::press(cx, "enter");
+    cx.run_until_parked();
+    assert!((bounds(cx, "import-policy-instance-name").left() - returning).abs() < px(1.));
+    animation_frame(cx, 40);
+    assert!(bounds(cx, "import-policy-instance-name").left() < returning);
+    click(cx, "import-header-back");
     frame(cx, 1000);
     assert_eq!(bounds(cx, "import-list-content"), list);
     assert_eq!(control_node(cx, "import-data-one").focused(), Some(true));
@@ -910,6 +970,12 @@ fn import_data_mode_keeps_unchecked_selection_and_restores_focus(cx: &mut TestAp
         view.shell.import_games.selected = ["two".into()].into_iter().collect();
         cx.notify();
     });
+    let invoking_focus = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.focus.focus(window, cx);
+            view.focus.clone()
+        })
+    });
     act(&view, UiAction::Drawer(Some(Drawer::ImportGames)), cx);
     click(cx, "import-view-OfficialLauncher");
     let language = view.read_with(cx, |view, _| view.language());
@@ -920,6 +986,7 @@ fn import_data_mode_keeps_unchecked_selection_and_restores_focus(cx: &mut TestAp
             .is_some_and(|label| label.starts_with(&temporary))
     );
     click(cx, "import-data-one");
+    assert!(crate::test_support::control_bounds(cx, "import-list-content").is_none());
     view.read_with(cx, |view, _| {
         assert_eq!(
             *view.shell.import_games.pages.active(),
@@ -932,6 +999,7 @@ fn import_data_mode_keeps_unchecked_selection_and_restores_focus(cx: &mut TestAp
     });
     click(cx, "import-header-back");
     assert_eq!(control_node(cx, "import-data-one").focused(), Some(true));
+    assert!(crate::test_support::control_bounds(cx, "import-policy-instance-name").is_none());
     assert!(
         control_node(cx, "import-data-one")
             .label()
@@ -944,12 +1012,14 @@ fn import_data_mode_keeps_unchecked_selection_and_restores_focus(cx: &mut TestAp
         view.read_with(cx, |view, _| view.shell.import_games.pages.active().clone()),
         Page::DataPolicy("one".into())
     );
+    assert!(crate::test_support::control_bounds(cx, "import-list-content").is_none());
+    click(cx, "import-policy-shared");
     click(cx, "import-policy-done");
-    let isolated = tr!(language, "import.mode.isolated");
+    let shared = tr!(language, "import.mode.shared");
     assert!(
         control_node(cx, "import-data-one")
             .label()
-            .is_some_and(|label| label.starts_with(&isolated))
+            .is_some_and(|label| label.starts_with(&shared))
     );
     assert_eq!(control_node(cx, "import-data-one").focused(), Some(true));
     view.read_with(cx, |view, _| {
@@ -959,6 +1029,38 @@ fn import_data_mode_keeps_unchecked_selection_and_restores_focus(cx: &mut TestAp
             ["two".into()].into_iter().collect()
         );
     });
+    for escape in [true, false] {
+        click(cx, "import-data-one");
+        assert_eq!(
+            control_node(cx, "import-policy-shared").focused(),
+            Some(true)
+        );
+        click(cx, "import-policy-isolated");
+        assert_eq!(
+            control_node(cx, "import-policy-isolated").checked(),
+            Some(true)
+        );
+        if escape {
+            crate::test_support::press(cx, "escape");
+            cx.run_until_parked();
+        } else {
+            click(cx, "drawer-close");
+        }
+        assert!(crate::test_support::control_bounds(cx, "block-drawer").is_none());
+        assert_eq!(
+            cx.update(|window, cx| window.focused(cx)),
+            Some(invoking_focus.clone())
+        );
+        view.update_in(cx, |view, window, cx| view.open_import_games(window, cx));
+        cx.run_until_parked();
+        click(cx, "import-view-OfficialLauncher");
+        assert!(
+            control_node(cx, "import-data-one")
+                .label()
+                .is_some_and(|label| label.starts_with(&shared)),
+            "dismissing without Apply must preserve the last applied policy (Escape={escape})"
+        );
+    }
 }
 
 #[gpui::test]

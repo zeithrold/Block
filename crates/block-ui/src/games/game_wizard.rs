@@ -31,6 +31,7 @@ pub(super) struct LoaderCatalog {
     pub minecraft: String,
     pub kind: LoaderKind,
     pub builds: Vec<LoaderVersion>,
+    pub promotions: block_launcher::install::forge::Promotions,
     pub load: CollectionLoad,
 }
 
@@ -1352,22 +1353,40 @@ impl Block {
         }
         let request = uuid::Uuid::new_v4();
         let cancel = CancellationToken::new();
-        let builds = self
+        let (builds, promotions) = self
             .shell
             .wizard
             .loader_catalog
             .as_ref()
             .filter(|catalog| catalog.kind == kind && catalog.minecraft == minecraft)
-            .map_or_else(Vec::new, |catalog| catalog.builds.clone());
+            .map_or_else(Default::default, |catalog| {
+                (catalog.builds.clone(), catalog.promotions.clone())
+            });
         self.shell.wizard.loader_catalog = Some(LoaderCatalog {
             request,
             minecraft: minecraft.clone(),
             kind: kind.clone(),
             builds,
+            promotions,
             load: CollectionLoad::Loading,
         });
         self.shell.wizard.loader_request = Some(LoaderRequest(cancel.clone()));
-        if let Some(engine) = &self.engine {
+        if let Some(engine) = self.engine.clone()
+            && kind == LoaderKind::Forge
+        {
+            cx.spawn(async move |view, cx| {
+                let result = engine.wizard_forge_catalog(minecraft, cancel).await;
+                let _ = view.update(cx, |view, cx| {
+                    view.receive_wizard_catalog(
+                        request,
+                        result.map_err(|error| format!("{error:#}")),
+                        cx,
+                    );
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else if let Some(engine) = &self.engine {
             engine.loader_versions(request, kind, minecraft, cancel);
         } else if !self.visual_only {
             self.receive_loader_versions(
@@ -1384,6 +1403,25 @@ impl Block {
         result: Result<Vec<LoaderVersion>, String>,
         cx: &gpui::App,
     ) {
+        self.receive_wizard_catalog(
+            request,
+            result.map(|builds| (builds, Default::default())),
+            cx,
+        );
+    }
+
+    fn receive_wizard_catalog(
+        &mut self,
+        request: uuid::Uuid,
+        result: Result<
+            (
+                Vec<LoaderVersion>,
+                block_launcher::install::forge::Promotions,
+            ),
+            String,
+        >,
+        cx: &gpui::App,
+    ) {
         let Some(Form::Instance(form)) = &mut self.form else {
             return;
         };
@@ -1398,20 +1436,7 @@ impl Block {
         }
         self.shell.wizard.loader_request = None;
         match result {
-            Ok(mut builds) => {
-                if !matches!(form.loader, LoaderKind::NeoForge | LoaderKind::Forge) {
-                    builds.sort_by(|left, right| {
-                        match (
-                            semver::Version::parse(&left.version),
-                            semver::Version::parse(&right.version),
-                        ) {
-                            (Ok(left), Ok(right)) => right.cmp(&left),
-                            (Ok(_), Err(_)) => std::cmp::Ordering::Less,
-                            (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
-                            (Err(_), Err(_)) => right.version.cmp(&left.version),
-                        }
-                    });
-                }
+            Ok((builds, promotions)) => {
                 if let Some(selected) = &form.loader_version {
                     if !builds.iter().any(|build| build.version == *selected) {
                         form.loader_version = None;
@@ -1421,10 +1446,11 @@ impl Block {
                 } else {
                     form.loader_version = builds
                         .iter()
-                        .find(|build| build.stable)
+                        .find(|build| build.stable == Some(true))
                         .map(|build| build.version.clone());
                 }
                 catalog.builds = builds;
+                catalog.promotions = promotions;
                 catalog.load = CollectionLoad::Ready;
             }
             Err(error) => catalog.load = CollectionLoad::Failed(crate::i18n::UiText::Raw(error)),
@@ -2592,12 +2618,13 @@ impl Block {
                 .as_ref()
                 .filter(|catalog| catalog.kind == form.loader && catalog.minecraft == version)
                 .and_then(|catalog| catalog.builds.iter().find(|entry| entry.version == *build))
+                .and_then(|entry| entry.stable)
                 .map_or_else(
                     || build.clone(),
-                    |entry| {
+                    |stable| {
                         tr!(
                             language,
-                            if entry.stable {
+                            if stable {
                                 "wizard.loader.stable"
                             } else {
                                 "wizard.loader.preview"
@@ -3133,6 +3160,14 @@ impl Block {
                     },
                 )
             }))
+            .children(entry.and_then(|entry| {
+                let (date, _) = entry.release_time.split_once('T')?;
+                let date = date.to_owned();
+                Some(
+                    note(date.clone())
+                        .debug_selector(move || format!("wizard-release-date-{date}")),
+                )
+            }))
             .child(note(source))
     }
 
@@ -3556,6 +3591,23 @@ impl Block {
         cx: &Context<'_, Self>,
     ) -> gpui::Div {
         let disabled = self.busy || unloaded;
+        let promotions = self
+            .shell
+            .wizard
+            .loader_catalog
+            .as_ref()
+            .map(|catalog| &catalog.promotions);
+        let latest = if form.loader == LoaderKind::Forge {
+            promotions.and_then(|status| status.latest.as_deref())
+        } else {
+            builds.first().map(|build| build.version.as_str())
+        };
+        let recommended = promotions.and_then(|status| status.recommended.as_deref());
+        let (latest_label, recommended_label) = match language {
+            Language::English => ("Latest", "Recommended"),
+            Language::SimplifiedChinese => ("最新", "推荐"),
+            Language::Japanese => ("最新", "推奨"),
+        };
         let query = self
             .shell
             .wizard
@@ -3614,19 +3666,33 @@ impl Block {
                         self.palette.background
                     }))
                     .child(div().flex_1())
-                    .child(components::badge(
-                        if build.stable {
-                            tr!(language, "wizard.loader.stable")
-                        } else {
-                            tr!(language, "wizard.loader.preview")
-                        },
-                        self.palette,
-                        if build.stable {
-                            BadgeVariant::Secondary
-                        } else {
-                            BadgeVariant::Warning
-                        },
-                    )),
+                    .children(
+                        [
+                            (latest, latest_label, "latest"),
+                            (recommended, recommended_label, "recommended"),
+                        ]
+                        .into_iter()
+                        .filter(|(status, _, _)| *status == Some(build.version.as_str()))
+                        .map(|(_, label, status)| {
+                            let build = build.version.clone();
+                            components::badge(label, self.palette, BadgeVariant::Secondary)
+                                .debug_selector(move || format!("wizard-build-{status}-{build}"))
+                        }),
+                    )
+                    .children(build.stable.map(|stable| {
+                        components::badge(
+                            tr!(
+                                language,
+                                if stable {
+                                    "wizard.loader.stable"
+                                } else {
+                                    "wizard.loader.preview"
+                                }
+                            ),
+                            self.palette,
+                            BadgeVariant::Secondary,
+                        )
+                    })),
                 )
             })
             .collect::<Vec<_>>();

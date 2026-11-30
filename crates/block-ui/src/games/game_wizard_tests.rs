@@ -1606,6 +1606,105 @@ fn loader_picker_search_preserves_the_selected_real_build_and_cancel_rolls_back(
 }
 
 #[gpui::test]
+fn forge_badges_keep_their_full_catalog_meaning_under_search(cx: &mut TestAppContext) {
+    use block_launcher::{catalog::LoaderKind, install::forge::Promotions};
+    let result = (|| -> anyhow::Result<()> {
+        let (view, cx) = crate::test_support::window(cx, |window, cx| {
+            let mut view = crate::tests::test_view(window, cx);
+            view.preferences.reduce_motion = true;
+            view.visual_only = true;
+            view.begin_game_wizard(cx);
+            view.choose_wizard_loader(LoaderKind::Forge, cx);
+            view
+        });
+        cx.simulate_resize(size(px(960.), px(720.)));
+        view.update(cx, |view, cx| -> anyhow::Result<()> {
+            let request = view
+                .shell
+                .wizard
+                .loader_catalog
+                .as_ref()
+                .map(|value| value.request)
+                .context("Forge must request a catalog")?;
+            let promotions = Promotions {
+                latest: Some("1.21.1-52.1.9".into()),
+                recommended: Some("1.21.1-52.1.5".into()),
+            };
+            view.receive_wizard_catalog(
+                request,
+                Ok((
+                    vec![
+                        loader_build("1.21.1-52.1.9", true),
+                        loader_build("1.21.1-52.1.5", true),
+                        loader_build("1.21.1-52.1.1", true),
+                    ],
+                    promotions,
+                )),
+                cx,
+            );
+            view.open_game_wizard_page(Some(WizardPage::Loader), cx);
+            view.load_wizard_loader_versions(true, cx);
+            let pending = view
+                .shell
+                .wizard
+                .loader_catalog
+                .as_ref()
+                .map(|value| value.request)
+                .context("refresh generation")?;
+            view.cancel_component_draft(cx);
+            view.open_game_wizard_page(Some(WizardPage::Loader), cx);
+            view.receive_wizard_catalog(
+                pending,
+                Ok((
+                    vec![loader_build("1.21.1-52.1.99", true)],
+                    Promotions {
+                        latest: Some("1.21.1-52.1.99".into()),
+                        recommended: None,
+                    },
+                )),
+                cx,
+            );
+            cx.notify();
+            Ok(())
+        })?;
+        for (query, expected) in [
+            ("", [true, true, true]),
+            ("52.1.5", [false, true, false]),
+            ("52.1.1", [false, false, true]),
+        ] {
+            view.update(cx, |view, cx| -> anyhow::Result<()> {
+                let search = view
+                    .shell
+                    .wizard
+                    .loader_search
+                    .as_ref()
+                    .context("Forge picker must have search")?;
+                search.update(cx, |field, cx| field.set_value(query, cx));
+                Ok(())
+            })?;
+            cx.run_until_parked();
+            for (selector, visible) in [
+                ("wizard-build-latest-1.21.1-52.1.9", expected[0]),
+                ("wizard-build-recommended-1.21.1-52.1.5", expected[1]),
+                ("wizard-loader-build-1.21.1-52.1.1", expected[2]),
+                ("wizard-build-latest-1.21.1-52.1.5", false),
+                ("wizard-build-recommended-1.21.1-52.1.9", false),
+                ("wizard-build-latest-1.21.1-52.1.1", false),
+                ("wizard-build-recommended-1.21.1-52.1.1", false),
+            ] {
+                assert_eq!(
+                    crate::test_support::control_bounds(cx, selector).is_some(),
+                    visible,
+                    "{query:?}: {selector}"
+                );
+            }
+        }
+        Ok(())
+    })();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[gpui::test]
 fn new_instance_draft_preserves_home_selection_until_submission(cx: &mut TestAppContext) {
     let (view, cx) = crate::test_support::window(cx, |window, cx| {
         let mut view = crate::tests::test_view(window, cx);
@@ -1858,6 +1957,8 @@ fn exact_version_metadata_and_filtered_result_count_never_guess_a_release_type(
                 block_launcher::manifest::model::VersionType::OldBeta,
             ),
         ];
+        view.version_catalog[0].time = "2026-11-27T07:01:33+00:00".into();
+        view.version_catalog[0].release_time = "2024-04-29T12:40:00+00:00".into();
         view.begin_game_wizard(cx);
         view.open_game_wizard_page(Some(WizardPage::Version), cx);
         view.shell.wizard.include_snapshots = true;
@@ -1881,6 +1982,13 @@ fn exact_version_metadata_and_filtered_result_count_never_guess_a_release_type(
             }
         });
         cx.run_until_parked();
+        assert_eq!(
+            crate::test_support::control_bounds(cx, "wizard-release-date-2024-04-29").is_some(),
+            id == "1.20.6"
+        );
+        assert!(
+            crate::test_support::control_bounds(cx, "wizard-release-date-2026-11-27").is_none()
+        );
     }
     view.update(cx, |view, cx| {
         if let Some(search) = &view.shell.wizard.version_search {
@@ -2692,7 +2800,7 @@ fn automatic_connection_prefers_installed_manifests_and_the_official_catalog_fam
 fn loader_build(version: &str, stable: bool) -> block_launcher::install::fabric::LoaderVersion {
     block_launcher::install::fabric::LoaderVersion {
         version: version.into(),
-        stable,
+        stable: Some(stable),
     }
 }
 
@@ -2730,6 +2838,89 @@ fn preview_only_loader_requires_an_explicit_choice(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn quilt_setup_labels_explicit_preview_but_keeps_an_unknown_build_unqualified(
+    cx: &mut TestAppContext,
+) {
+    use block_launcher::{catalog::LoaderKind, install::fabric::LoaderVersion};
+    use gpui_base::test_support::find;
+
+    let result = (|| -> anyhow::Result<()> {
+        let (view, cx) = crate::test_support::window(cx, |window, cx| {
+            let mut view = crate::tests::test_view(window, cx);
+            view.preferences.language = Some(Language::English);
+            view.preferences.reduce_motion = true;
+            view.visual_only = true;
+            view.begin_game_wizard(cx);
+            view
+        });
+        cx.simulate_resize(size(px(960.), px(900.)));
+        view.update(cx, |view, cx| -> anyhow::Result<()> {
+            view.open_game_wizard_page(Some(WizardPage::Loader), cx);
+            view.choose_wizard_loader(LoaderKind::Quilt, cx);
+            let request = view
+                .shell
+                .wizard
+                .loader_catalog
+                .as_ref()
+                .context("Quilt picker must request a catalog")?
+                .request;
+            view.receive_loader_versions(
+                request,
+                Ok(vec![
+                    LoaderVersion {
+                        version: "0.30.1".into(),
+                        stable: None,
+                    },
+                    loader_build("0.30.0", false),
+                ]),
+                cx,
+            );
+            cx.notify();
+            Ok(())
+        })?;
+        cx.run_until_parked();
+
+        let assert_build =
+            |cx: &mut gpui::VisualTestContext, build, checked| -> anyhow::Result<()> {
+                let id = format!("wizard-loader-build-{build}").into();
+                let row = cx
+                    .update(|window, _| find(window, &[], &id))
+                    .with_context(|| format!("missing rendered Quilt build {build}"))?;
+                assert_eq!(row.label(), Some(build));
+                assert_eq!(row.checked(), Some(checked), "Quilt build {build}");
+                Ok(())
+            };
+        assert_build(cx, "0.30.1", false)?;
+        assert_build(cx, "0.30.0", false)?;
+
+        for (build, description) in [
+            ("0.30.1", "Quilt 0.30.1\n0.30.1"),
+            ("0.30.0", "Quilt 0.30.0\nPreview"),
+        ] {
+            view.update(cx, |view, cx| {
+                view.open_game_wizard_page(Some(WizardPage::Loader), cx);
+                view.choose_wizard_loader_build(build.into(), cx);
+            });
+            cx.run_until_parked();
+            assert_build(cx, build, true)?;
+            view.update(cx, |view, cx| {
+                view.advance_game_wizard(cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|window, _| -> anyhow::Result<()> {
+                let card = find(window, &[], &"wizard-component-loader".into())
+                    .context("missing rendered Setup Loader card")?;
+                assert_eq!(card.description(), Some(description), "Quilt build {build}");
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[gpui::test]
 fn loader_selection_is_a_local_draft_and_cancel_rejects_the_cancelled_catalog_result(
     cx: &mut TestAppContext,
 ) {
@@ -2746,7 +2937,15 @@ fn loader_selection_is_a_local_draft_and_cancel_rejects_the_cancelled_catalog_re
         let request = view.shell.wizard.loader_catalog.as_ref().map(|catalog| catalog.request);
         assert!(request.is_some());
         if let Some(request) = request {
-            view.receive_loader_versions(request, Ok(vec![loader_build("0.9.0", true), loader_build("0.20.0-beta.1", false), loader_build("0.19.5", true)]), cx);
+            view.receive_loader_versions(
+                request,
+                Ok(vec![
+                    loader_build("0.20.0-beta.1", false),
+                    loader_build("0.19.5", true),
+                    loader_build("0.9.0", true),
+                ]),
+                cx,
+            );
         }
         assert!(view.wizard_loader_issue(cx).is_none());
         assert!(matches!(&view.form, Some(Form::Instance(form)) if form.loader_version.as_deref() == Some("0.19.5")));

@@ -586,13 +586,20 @@ impl Engine {
             .and_then(|result| result);
             match result {
                 Ok(instance) => {
+                    let recent = Preferences::record_created_version(
+                        &root,
+                        &instance.minecraft_version,
+                    )
+                    .context(
+                        "The game was saved, but its Minecraft version could not be remembered",
+                    );
                     let _ = sender
                         .send(Message::Created {
                             instance: instance.id,
                         })
                         .await;
                     send_catalog(&root, &sender).await;
-                    finish(&sender, Ok(msg!("completion.game_saved"))).await;
+                    finish(&sender, recent.map(|()| msg!("completion.game_saved"))).await;
                 }
                 Err(error) => {
                     send_catalog(&root, &sender).await;
@@ -710,6 +717,33 @@ impl Engine {
         });
     }
 
+    pub(super) async fn wizard_forge_catalog(
+        &self,
+        minecraft: String,
+        cancel: CancellationToken,
+    ) -> anyhow::Result<(
+        Vec<block_launcher::install::fabric::LoaderVersion>,
+        block_launcher::install::forge::Promotions,
+    )> {
+        use block_launcher::install::forge;
+        let root = self.root.clone();
+        self.runtime
+            .spawn(async move {
+                let options = Preferences::load(&root)?.downloads;
+                let storage = block_launcher::storage::acquire(&root)?;
+                let store =
+                    Store::with_options(storage.cache.clone(), false, Arc::new(|_| {}), options)?;
+                let context = ResolveContext { store, cancel };
+                let builds = forge::versions(&minecraft, &context).await?;
+                // Promotions are optional evidence; missing evidence does not delist builds.
+                let promotions = forge::promotions(&minecraft, &builds, &context)
+                    .await
+                    .unwrap_or_default();
+                Ok((builds, promotions))
+            })
+            .await?
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "The draft commit passes explicit instance creation and installation boundaries."
@@ -806,11 +840,15 @@ impl Engine {
                     library
                         .install(&instance.id, &instance.target_id, &cancel)
                         .await?;
-                    Ok::<_, anyhow::Error>(msg!("completion.installation"))
+                    Ok::<_, anyhow::Error>(instance.minecraft_version)
                 }
                 .await;
                 match (created, committed) {
-                    (Ok(status), _) => Ok(status),
+                    (Ok(version), _) => {
+                        Preferences::record_created_version(&root, &version)
+                            .context("The game was installed, but its Minecraft version could not be remembered")?;
+                        Ok(msg!("completion.installation"))
+                    }
                     (Err(error), Some((account, false))) => {
                         // The identity was saved for this commit only; remove its
                         // credential and metadata so a failed game save leaves
@@ -2195,6 +2233,10 @@ fn readable_log(line: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "engine_pack_tests.rs"]
+mod pack_tests;
+
+#[cfg(test)]
 mod tests {
     use anyhow::Context as _;
     use block_launcher::session::{OfflineSession, SessionProvider as _};
@@ -3110,7 +3152,8 @@ mod tests {
     }
 
     #[test]
-    fn imported_games_commit_independently_and_remain_pending() -> anyhow::Result<()> {
+    fn game_wizard_imports_commit_independently_without_changing_recent_versions()
+    -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
         let data_root = root.path().join("block");
         let one = root.path().join("source-one");
@@ -3129,6 +3172,7 @@ mod tests {
         let third = reviewed_import_candidate("Imported Three", &three)?;
         let third_id = third.id.clone();
         let (engine, runtime, mut receiver) = fixture_engine(&data_root)?;
+        super::Preferences::record_created_version(&data_root, "1.21.4")?;
         let request = uuid::Uuid::new_v4();
         engine.import_games(
             request,
@@ -3169,6 +3213,10 @@ mod tests {
         assert!(failures[0].1.contains("synthetic unsupported fixture"));
         assert_eq!(failures[1].0, "stale");
         assert!(!failures[1].1.is_empty());
+        assert_eq!(
+            super::Preferences::load(&data_root)?.recent_minecraft_versions,
+            ["1.21.4"]
+        );
         let state = super::Catalog::open(&data_root)?.snapshot()?;
         assert_eq!(state.instances.len(), 2);
         for (candidate, id) in successes {
@@ -3480,6 +3528,66 @@ mod tests {
         visit(root, root, &mut result)?;
         result.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         Ok(result)
+    }
+
+    #[test]
+    fn game_wizard_reloads_only_the_three_most_recent_successful_setup_versions()
+    -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let (engine, runtime, mut receiver) = fixture_engine(root.path())?;
+        for (version, expected, cancelled) in [
+            ("1.21.1", &["1.21.1"][..], false),
+            ("1.21.2", &["1.21.2", "1.21.1"][..], false),
+            ("1.21.3", &["1.21.3", "1.21.2", "1.21.1"][..], false),
+            ("1.21.4", &["1.21.4", "1.21.3", "1.21.2"][..], false),
+            ("1.21.3", &["1.21.3", "1.21.4", "1.21.2"][..], false),
+            ("1.21.5", &["1.21.3", "1.21.4", "1.21.2"][..], true),
+            ("", &["1.21.3", "1.21.4", "1.21.2"][..], false),
+        ] {
+            let cancel = super::CancellationToken::new();
+            if cancelled {
+                cancel.cancel();
+            }
+            engine.save_setup_game(
+                format!("Game {}", uuid::Uuid::new_v4()),
+                version.into(),
+                None,
+                None,
+                None,
+                super::InstanceDraftValues {
+                    name: String::new(),
+                    defaults: super::GameDefaults::default(),
+                    appearance: super::InstanceAppearance::default(),
+                    target_id: None,
+                    server: block_launcher::catalog::ServerPreferences::default(),
+                    data_policy: super::DataPolicy::Isolated,
+                    game_directory: PathBuf::new(),
+                    game_args: Vec::new(),
+                    default_account: None,
+                },
+                cancel,
+            );
+            let result = runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while let Some(message) = receiver.recv().await {
+                        if let super::Message::Finished(result) = message {
+                            return Some(result);
+                        }
+                    }
+                    None
+                })
+                .await
+            });
+            assert_eq!(
+                result?.context("Missing operation result")?.is_ok(),
+                !cancelled && !version.is_empty()
+            );
+            assert_eq!(
+                super::Preferences::load(root.path())?.recent_minecraft_versions,
+                expected
+            );
+        }
+        Ok(())
     }
 
     #[test]

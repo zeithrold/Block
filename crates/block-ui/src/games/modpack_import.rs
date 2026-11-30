@@ -1528,6 +1528,7 @@ impl Block {
             minecraft: version.clone(),
             kind: kind.clone(),
             builds: Vec::new(),
+            promotions: Default::default(),
             load: CollectionLoad::Loading,
         });
         draft.request = Some(request);
@@ -2475,14 +2476,14 @@ impl Block {
                         catalog.builds.iter().map(|build| {
                             (
                                 build.version.clone(),
-                                if build.stable {
-                                    build.version.clone()
-                                } else {
+                                if build.stable == Some(false) {
                                     tr!(
                                         language,
                                         "modpack.target.build_preview",
                                         version = build.version
                                     )
+                                } else {
+                                    build.version.clone()
                                 },
                             )
                         }),
@@ -5586,7 +5587,7 @@ mod tests {
     fn loader_build(version: &str) -> LoaderVersion {
         LoaderVersion {
             version: version.to_owned(),
-            stable: true,
+            stable: Some(true),
         }
     }
 
@@ -5602,6 +5603,7 @@ mod tests {
             minecraft: minecraft.to_owned(),
             kind,
             builds: offered,
+            promotions: Default::default(),
             load,
         }
     }

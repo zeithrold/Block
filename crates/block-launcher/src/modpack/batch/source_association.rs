@@ -169,3 +169,7 @@ fn decide(row: &Observed<'_>, t: &Tokens, evidence: &[Evidence]) -> Result<GameS
         Some(Field::Text(_) | Field::Unusable) => Err(Block::UnsupportedDirectory),
     }
 }
+
+#[cfg(test)]
+#[path = "source_association_tests.rs"]
+mod tests;

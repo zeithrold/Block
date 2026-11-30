@@ -189,3 +189,114 @@ impl From<Record> for Facts {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_apply_to_each_complete_document_including_empty_records() {
+        let mut doc = br#"{"profiles":{}}"#.to_vec();
+        doc.resize(4_194_304, b' ');
+        assert!(decode(Some(&doc), Some(&doc)).unwrap().is_empty());
+        doc.push(b' ');
+        assert_eq!(decode(None, Some(&doc)).err(), Some(DecodeError::TooLarge));
+
+        let inventory = |start, end| {
+            let rows = (start..end)
+                .map(|i| format!(r#""{i}":{{}}"#))
+                .collect::<Vec<_>>();
+            format!(r#"{{"profiles":{{{}}}}}"#, rows.join(","))
+        };
+        let a = inventory(0, 256);
+        let b = inventory(256, 512);
+        assert_eq!(
+            decode(Some(a.as_bytes()), Some(b.as_bytes()))
+                .unwrap()
+                .len(),
+            512
+        );
+        assert!(decode(Some(inventory(0, 257).as_bytes()), None).is_err());
+    }
+
+    #[test]
+    fn invalid_member_discards_the_pair() {
+        let good = br#"{"profiles":{"garden":{"lastVersionId":"A"}}}"#;
+        for bad in [
+            r#"{"profiles":{},"profiles":{}}"#,
+            r#"{"profiles":{"a":{},"\u0061":{}}}"#,
+            r#"{"profiles":{"a":{"gameDir":null,"gameDir":"."}}}"#,
+            r#"{"profiles":{"a":{"lastVersionId":"A","lastVersionId":"A"}}}"#,
+            "{}",
+            "[{}]",
+            r#"{"profiles":[]}"#,
+            r#"{"profiles":{"a":[]}}"#,
+            r#"{"profiles":{"a":null}}"#,
+            r#"{"profiles":{}"#,
+            r#"{"profiles":{}} {}"#,
+            r#"{"profiles":{},"settings":[1,]}"#,
+        ] {
+            assert_eq!(
+                decode(Some(good), Some(bad.as_bytes())).err(),
+                Some(DecodeError::InvalidDocument)
+            );
+        }
+    }
+
+    #[test]
+    fn reused_key_compares_only_relevant_facts_and_keeps_both_sides() {
+        let first =
+            br#"{"profiles":{"garden":{"lastVersionId":"A","gameDir":".","name":"Spring"}}}"#;
+        let agreeing = br#"{"settings":{"zoom":1},"profiles":{"garden":{"lastVersionId":"\u0041","gameDir":".","name":"Summer","zoom":[2]}}}"#;
+        let conflicting =
+            br#"{"profiles":{"garden":{"lastVersionId":"B","gameDir":"versions/A"}}}"#;
+        let same = decode(Some(first), Some(agreeing)).unwrap();
+        assert!(
+            matches!(&same[..], [Evidence::Record(f)] if f.version == Field::text("A") && f.directory == Field::text("."))
+        );
+        let different = decode(Some(first), Some(conflicting)).unwrap();
+        assert!(matches!(&different[..], [Evidence::ReusedKeyConflict(a,b)]
+            if a.version == Field::text("A") && a.directory == Field::text(".")
+            && b.version == Field::text("B") && b.directory == Field::text("versions/A")));
+
+        let left = br#"{"profiles":{"garden":{"lastVersionId":1.0,"gameDir":"."}}}"#;
+        let right =
+            br#"{"profiles":{"garden":{"lastVersionId":1.00000000000000001,"gameDir":"."}}}"#;
+        let decimals = decode(Some(left), Some(right)).unwrap();
+        assert!(matches!(&decimals[..], [Evidence::ReusedKeyConflict(a,b)]
+            if [a,b].iter().all(|f| f.version == Field::Unusable && f.directory == Field::text("."))));
+    }
+
+    #[test]
+    fn unusable_field_does_not_erase_the_other_association_fact() {
+        for (json, version, directory) in [
+            (r#"{"lastVersionId":"A"}"#, Field::text("A"), Field::Missing),
+            (
+                r#"{"lastVersionId":"A","gameDir":null}"#,
+                Field::text("A"),
+                Field::Unusable,
+            ),
+            (
+                r#"{"lastVersionId":"A","gameDir":" "}"#,
+                Field::text("A"),
+                Field::Unusable,
+            ),
+            (
+                r#"{"lastVersionId":7,"gameDir":"versions/A"}"#,
+                Field::Unusable,
+                Field::text("versions/A"),
+            ),
+            (
+                r#"{"gameDir":" versions/A"}"#,
+                Field::Missing,
+                Field::text(" versions/A"),
+            ),
+        ] {
+            let doc = format!(r#"{{"profiles":{{"garden":{json}}}}}"#);
+            let rows = decode(None, Some(doc.as_bytes())).unwrap();
+            assert!(
+                matches!(&rows[..], [Evidence::Record(f)] if f.version == version && f.directory == directory)
+            );
+        }
+    }
+}

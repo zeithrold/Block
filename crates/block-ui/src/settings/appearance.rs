@@ -26,6 +26,8 @@ pub(super) struct Preferences {
     pub language: Option<Language>,
     pub game: super::settings::GameDefaults,
     pub downloads: block_launcher::DownloadOptions,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_minecraft_versions: Vec<String>,
 }
 
 impl Preferences {
@@ -48,7 +50,21 @@ impl Preferences {
     pub(super) fn save(&self, root: &Path) -> anyhow::Result<()> {
         self.validate()?;
         let _storage = block_launcher::storage::acquire(root)?;
-        super::global_config::update(root, |config| config.preferences = self.clone())
+        super::global_config::update(root, |config| {
+            let recent = std::mem::take(&mut config.preferences.recent_minecraft_versions);
+            config.preferences = self.clone();
+            config.preferences.recent_minecraft_versions = recent;
+        })
+    }
+
+    pub(super) fn record_created_version(root: &Path, version: &str) -> anyhow::Result<()> {
+        let _storage = block_launcher::storage::acquire(root)?;
+        super::global_config::update(root, |config| {
+            let recent = &mut config.preferences.recent_minecraft_versions;
+            recent.retain(|entry| entry != version);
+            recent.insert(0, version.to_owned());
+            recent.truncate(3);
+        })
     }
 
     /// Detect the product language once, before the first paint.

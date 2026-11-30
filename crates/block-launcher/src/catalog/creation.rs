@@ -235,6 +235,8 @@ impl Catalog {
         instance.validate()?;
         let mut prepared = None;
         let result = self.transaction(true, |state| {
+            #[cfg(test)]
+            super::storage::fence::require_ordinary(&self.root, &instance.id)?;
             if operation_id.is_some()
                 && let Some(existing) = state.instances.iter().find(|item| item.id == instance.id)
             {

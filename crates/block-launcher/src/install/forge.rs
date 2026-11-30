@@ -17,6 +17,67 @@ use crate::{
 };
 
 const MAVEN: &str = "https://maven.minecraftforge.net/";
+const PROMOTIONS: &str =
+    "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Promotions {
+    pub latest: Option<String>,
+    pub recommended: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PromotionIndex {
+    promos: BTreeMap<String, String>,
+}
+
+/// Resolve official promotions against the complete compatible build list.
+pub async fn promotions(
+    minecraft: &str,
+    builds: &[LoaderVersion],
+    context: &ResolveContext,
+) -> anyhow::Result<Promotions> {
+    promotions_from(minecraft, builds, context, PROMOTIONS).await
+}
+
+async fn promotions_from(
+    minecraft: &str,
+    builds: &[LoaderVersion],
+    context: &ResolveContext,
+    url: &str,
+) -> anyhow::Result<Promotions> {
+    let key = format!("forge-promotions-{:x}.json", Sha1::digest(url.as_bytes()));
+    let bytes = tokio::select! { biased;
+        () = context.cancel.cancelled() => anyhow::bail!("Forge promotions request cancelled"),
+        result = tokio::time::timeout(Duration::from_secs(45), context.store.metadata_pinned(&key, url)) => result.context("Forge promotions request timed out")??,
+    };
+    ensure!(
+        bytes.len() <= 4 * 1024 * 1024,
+        "Forge promotions are too large"
+    );
+    let index: PromotionIndex =
+        serde_json::from_slice(&bytes).context("Invalid Forge promotions")?;
+    let resolve = |label| {
+        let bare = index.promos.get(&format!("{minecraft}-{label}"))?;
+        let coordinate = format!("{minecraft}-{bare}");
+        if let Some(build) = builds.iter().find(|entry| entry.version == coordinate) {
+            return Some(build.version.clone());
+        }
+        let mut legacy = builds.iter().filter(|entry| {
+            entry
+                .version
+                .strip_prefix(&coordinate)
+                .and_then(|suffix| suffix.strip_prefix('-'))
+                .is_some_and(|branch| historical_branch(minecraft, branch))
+        });
+        let build = legacy.next()?;
+        legacy.next().is_none().then(|| build.version.clone())
+    };
+    Ok(Promotions {
+        latest: resolve("latest"),
+        recommended: resolve("recommended"),
+    })
+}
 
 /// Preserve the complete official Maven version, including historical branch suffixes.
 /// # Errors
@@ -31,17 +92,39 @@ pub fn validate_version(minecraft: &str, version: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn rank(minecraft: &str, version: &str) -> Option<Vec<u64>> {
+fn historical_branch(minecraft: &str, branch: &str) -> bool {
+    matches!((minecraft, branch), ("1.7.2", "mc172") | ("1.8.9", "1.8.9"))
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum BuildPhase {
+    Unknown,
+    Preview(semver::Prerelease),
+    Final,
+}
+
+fn rank(minecraft: &str, version: &str) -> Option<(Vec<u64>, BuildPhase)> {
     super::fabric::validate_version(version).ok()?;
     let build = version.strip_prefix(minecraft)?.strip_prefix('-')?;
-    let numbers = build
-        .split('-')
-        .next()?
+    let (base, suffix) = build
+        .split_once('-')
+        .map_or((build, None), |(base, suffix)| (base, Some(suffix)));
+    let numbers = base
         .split('.')
         .map(str::parse::<u64>)
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    (numbers.len() >= 3 && numbers.len() <= 4).then_some(numbers)
+    let phase = match suffix {
+        None => BuildPhase::Final,
+        Some(branch) if historical_branch(minecraft, branch) => BuildPhase::Final,
+        Some(suffix) => match suffix.split('.').next() {
+            Some("alpha" | "beta" | "rc" | "preview") => {
+                semver::Prerelease::new(suffix).map_or(BuildPhase::Unknown, BuildPhase::Preview)
+            }
+            _ => BuildPhase::Unknown,
+        },
+    };
+    (3..=4).contains(&numbers.len()).then_some((numbers, phase))
 }
 
 #[derive(Deserialize)]
@@ -108,10 +191,12 @@ pub(crate) async fn versions_from(
     builds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
     Ok(builds
         .into_iter()
-        .map(|(version, _)| LoaderVersion {
-            stable: !["alpha", "beta", "-rc"]
-                .iter()
-                .any(|tag| version.contains(tag)),
+        .map(|(version, (_, phase))| LoaderVersion {
+            stable: match phase {
+                BuildPhase::Final => Some(true),
+                BuildPhase::Preview(_) => Some(false),
+                BuildPhase::Unknown => None,
+            },
             version,
         })
         .collect())

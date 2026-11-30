@@ -426,6 +426,7 @@ impl Block {
                 minecraft: form.version.read(cx).value(cx),
                 kind,
                 builds,
+                promotions: Default::default(),
                 load,
             });
             if let Some(query) = search_query
@@ -845,7 +846,7 @@ fn loader_fixture_data(
         vec![
             block_launcher::install::fabric::LoaderVersion {
                 version: version.into(),
-                stable: true,
+                stable: Some(true),
             },
             block_launcher::install::fabric::LoaderVersion {
                 version: if name == "wizard-forge-picker" {
@@ -855,7 +856,7 @@ fn loader_fixture_data(
                 } else {
                     "0.16.0-beta.1".into()
                 },
-                stable: name == "wizard-forge-picker",
+                stable: Some(name == "wizard-forge-picker"),
             },
         ]
     };

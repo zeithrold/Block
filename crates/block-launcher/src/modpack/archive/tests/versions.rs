@@ -17,6 +17,7 @@ const MISSING: (&str, &[u8]) = (
 );
 
 mod fresh;
+mod targets;
 
 #[test]
 fn repacking_changes_identity_but_not_version_mapping() -> anyhow::Result<()> {
@@ -167,6 +168,50 @@ fn singular_copy_rechecks_exact_bytes_not_just_the_profile_declaration() -> anyh
     assert!(!copy.exists());
     Ok(())
 }
+
+#[test]
+fn complete_inventory_or_count_error_and_depth_is_per_row() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("Garden.zip");
+    let mut profiles = vec![(BASE.0.to_owned(), BASE.1.to_vec())];
+    for n in 1..=256 {
+        let parent = if (2..=16).contains(&n) {
+            format!("v{}", n - 1)
+        } else {
+            "1.20.1".to_owned()
+        };
+        profiles.push((
+            format!("Game/versions/v{n}/v{n}.json"),
+            format!(r#"{{"id":"v{n}","inheritsFrom":"{parent}"}}"#).into_bytes(),
+        ));
+    }
+    let records: Vec<_> = profiles
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    pack(&path, &records[..256])?;
+    let FreshPackReview::MultipleVersions { candidates, .. } = inspect_routes(&path)? else {
+        anyhow::bail!("missing candidate inventory");
+    };
+    assert_eq!(candidates.len(), 256);
+    let row = |id| {
+        candidates
+            .iter()
+            .find(|row| row.version_id == id)
+            .context("missing row")
+    };
+    assert!(matches!(row("v15")?.target, CandidateTarget::Ready { .. }));
+    assert!(
+        matches!(&row("v16")?.target, CandidateTarget::Blocked(error) if error.reason == ChainReason::Depth && error.version == "1.20.1")
+    );
+    pack(&path, &records)?;
+    let error = inspect_routes(&path)
+        .err()
+        .context("truncated inventory admitted")?;
+    assert!(error.to_string().contains("count exceeds 256"));
+    Ok(())
+}
+
 #[test]
 fn batch_review_keeps_admitted_profiles_after_offer_replacement() -> anyhow::Result<()> {
     use super::super::{Offer, session::Session};

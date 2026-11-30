@@ -21,7 +21,6 @@ use super::{
 use crate::{
     Language,
     action_list::{ActionAppearance, ActionCopy, ActionDestination, ActionMenuList, ActionRow},
-    wait_ring::WaitRing,
 };
 use block_launcher::catalog::{InstallStatus, PackStatus};
 use gpui::{
@@ -121,23 +120,7 @@ impl Notice {
 }
 
 /// A known modern release used only to seed a new draft, never a catalog entry.
-const BUILT_IN_SETUP_VERSION: &str = "1.21.1";
-
-enum Recommendation<'a> {
-    Loading,
-    Release(&'a str),
-    Fallback,
-}
-
-impl<'a> Recommendation<'a> {
-    const fn version(&self) -> Option<&'a str> {
-        match self {
-            Self::Loading => None,
-            Self::Release(version) => Some(version),
-            Self::Fallback => Some(BUILT_IN_SETUP_VERSION),
-        }
-    }
-}
+const QUICK_SETUP_VERSION: &str = "26.3";
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct State {
@@ -217,21 +200,6 @@ impl Block {
                 self.accounts
                     .iter()
                     .any(|account| super::account_id(account) == *id)
-            })
-    }
-
-    fn setup_recommendation(&self) -> Recommendation<'_> {
-        if matches!(self.version_load, super::browser::CollectionLoad::Loading) {
-            return Recommendation::Loading;
-        }
-        self.version_catalog
-            .iter()
-            .find(|version| {
-                version.kind == block_launcher::manifest::model::VersionType::Release
-                    && self.wizard_version_restriction(&version.id).is_none()
-            })
-            .map_or(Recommendation::Fallback, |version| {
-                Recommendation::Release(&version.id)
             })
     }
 
@@ -411,14 +379,6 @@ impl Block {
         if !self.shell.first_run.enabled || self.preferences.onboarding_complete {
             return;
         }
-        let version = if matches!(action, Action::Recommended) {
-            let Some(version) = self.setup_recommendation().version() else {
-                return;
-            };
-            Some(version.to_owned())
-        } else {
-            None
-        };
         self.shell.first_run.error = None;
         self.shell.first_run.notice = None;
         match action {
@@ -439,7 +399,7 @@ impl Block {
             }
             Action::Game => {
                 if matches!(self.first_run_scan(self.language()), Some(Scan::Found(_))) {
-                    self.open_import_games(window, cx);
+                    self.open_quick_import(window, cx);
                 } else {
                     self.enter_setup_game_choice(cx);
                 }
@@ -470,8 +430,8 @@ impl Block {
                 }
                 // Recommended only pre-fills the same Setup page; the draft is
                 // saved when the user asks for it.
-                if let Some(version) = version {
-                    self.set_wizard_version(version, cx);
+                if matches!(action, Action::Recommended) {
+                    self.set_wizard_version(QUICK_SETUP_VERSION.to_owned(), cx);
                 }
                 self.mark_game_wizard_clean(cx);
                 self.focus_field(false, window, cx);
@@ -635,19 +595,11 @@ impl Block {
     /// The four ways to start a game share one list and one version decision.
     fn first_run_game_choice(&self, cx: &Context<'_, Self>) -> gpui::AnyElement {
         let language = self.language();
-        let recommendation = self.setup_recommendation();
-        let loading = matches!(recommendation, Recommendation::Loading);
-        let recommended = match recommendation {
-            Recommendation::Loading => tr!(language, "setup.game_choice.recommended_loading"),
-            Recommendation::Release(version) => {
-                tr!(language, "setup.game_choice.recommended", version = version)
-            }
-            Recommendation::Fallback => tr!(
-                language,
-                "setup.game_choice.recommended_fallback",
-                version = BUILT_IN_SETUP_VERSION
-            ),
-        };
+        let recommended = tr!(
+            language,
+            "setup.game_choice.recommended",
+            version = QUICK_SETUP_VERSION
+        );
         let recommended = self.setup_action_row(
             "setup-recommended",
             ActionCopy {
@@ -656,24 +608,9 @@ impl Block {
             },
             Icon::Games,
             UiAction::FirstRun(Action::Recommended),
-            loading,
+            false,
             cx,
         );
-        let recommended = if loading {
-            recommended.trailing(
-                div()
-                    .id("setup-recommended-wait")
-                    .debug_selector(|| "setup-recommended-wait".into())
-                    .child(WaitRing::element(
-                        self.palette,
-                        "setup-recommendation-ring",
-                        !self.motion_preferences().reduced(),
-                    ))
-                    .test_support(),
-            )
-        } else {
-            recommended
-        };
         div()
             .flex()
             .flex_col()
@@ -728,17 +665,21 @@ impl Block {
             .into_any_element()
     }
 
-    /// The center exposes two tasks. Discovery adds a passive game badge;
-    /// destinations and detailed progress belong to the game flow.
+    /// The center exposes two tasks and summarizes what discovery found.
     fn first_run_tasks(&self, cx: &Context<'_, Self>) -> gpui::AnyElement {
         let language = self.language();
         let account = self.first_run_account_ready();
         let game = self.first_run_game_ready();
         let account_description = self.first_run_account_description(language);
         let game_description = self.first_run_game_description(language);
-        let importable = match self.first_run_scan(language) {
-            Some(Scan::Found(count)) => Some(count),
-            _ => None,
+        let game_description = match self.first_run_scan(language) {
+            Some(Scan::Found(count)) => tr!(
+                language,
+                "setup.game.overview_with_imports",
+                summary = game_description.trim_end_matches(['.', '。']),
+                count = count
+            ),
+            _ => game_description,
         };
         div()
             .flex()
@@ -793,7 +734,7 @@ impl Block {
                             description: account_description.into(),
                         },
                         Icon::Account,
-                        (Action::Account, account, None),
+                        (Action::Account, account),
                         cx,
                     ),
                     self.setup_task_row(
@@ -803,7 +744,7 @@ impl Block {
                             description: game_description.into(),
                         },
                         Icon::Games,
-                        (Action::Game, game, importable),
+                        (Action::Game, game),
                         cx,
                     ),
                 ],
@@ -964,7 +905,7 @@ impl Block {
         id: &'static str,
         copy: ActionCopy,
         icon: Icon,
-        (action, complete, importable): (Action, bool, Option<usize>),
+        (action, complete): (Action, bool),
         cx: &Context<'_, Self>,
     ) -> ActionRow {
         let language = self.language();
@@ -973,49 +914,29 @@ impl Block {
         } else {
             tr!(language, "setup.status.notConfigured")
         };
-        let import_label =
-            importable.map(|count| tr!(language, "setup.import.badge", count = count));
-        let description = copy.description.clone();
-        let accessible = import_label.as_ref().map_or_else(
-            || format!("{description} {label}"),
-            |import_label| format!("{description} {label} {import_label}"),
+        let accessible = format!("{label}. {}", copy.description);
+        let status = setup_badge(
+            format!("{id}-status"),
+            label,
+            if complete {
+                self.palette.success_background
+            } else {
+                self.palette.secondary
+            },
+            if complete {
+                self.palette.success
+            } else {
+                self.palette.muted
+            },
         );
-        let badges = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .children(import_label.map(|label| {
-                setup_badge(
-                    "setup-import-badge",
-                    label,
-                    self.palette.info_background,
-                    self.palette.info,
-                )
-            }))
-            .child(setup_badge(
-                format!("{id}-status"),
-                label,
-                if complete {
-                    self.palette.success_background
-                } else {
-                    self.palette.secondary
-                },
-                if complete {
-                    self.palette.success
-                } else {
-                    self.palette.muted
-                },
-            ));
-        self.setup_action_row(id, copy, icon, UiAction::FirstRun(action), false, cx)
-            .description(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(note(description))
-                    .child(badges),
-            )
+        let game = matches!(action, Action::Game);
+        let row = self.setup_action_row(id, copy, icon, UiAction::FirstRun(action), false, cx);
+        let row = if game {
+            row.track_focus(&self.shell.surfaces.trigger_focus(id, cx))
+        } else {
+            row
+        };
+        row.title_accessory(status)
             .map_control(|control| control.aria_description(accessible))
     }
 }

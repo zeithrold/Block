@@ -106,7 +106,7 @@ async fn catalog_filters_sorts_deduplicates_and_replays_offline_without_changing
             .collect::<Vec<_>>(),
         ["1.8.9-11.15.1.2318-1.8.9", "1.8.9-11.15.1.9"]
     );
-    assert!(builds.iter().all(|v| v.stable));
+    assert!(builds.iter().all(|v| v.stable == Some(true)));
     assert!(task.await??[0].starts_with("GET /net/minecraftforge/forge/maven-metadata.xml"));
     let cached = super::versions_from("1.8.9", &context(root.path(), true, 0)?, &origin).await?;
     assert_eq!(cached, builds);
@@ -118,6 +118,86 @@ async fn catalog_filters_sorts_deduplicates_and_replays_offline_without_changing
         )
         .await
         .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn promotions_resolve_only_existing_exact_game_coordinates() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (origin, task) = fixture(vec![
+        (200, "", xml(&["1.8.9-11.15.1.2318-1.8.9", "1.8.9-11.15.1.9", "1.8.90-11.15.1.9999"])),
+        (200, "", br#"{"promos":{"1.8.9-latest":"11.15.1.2318","1.8.9-recommended":"11.15.1.9","1.8.90-latest":"11.15.1.9999"}}"#.to_vec()),
+    ])
+    .await?;
+    let context = context(root.path(), false, 0)?;
+    let builds = super::versions_from("1.8.9", &context, &origin).await?;
+    let promotions = super::promotions_from(
+        "1.8.9",
+        &builds,
+        &context,
+        &format!("{origin}net/minecraftforge/forge/promotions_slim.json"),
+    )
+    .await?;
+    task.await??;
+    assert_eq!(
+        promotions.latest.as_deref(),
+        Some("1.8.9-11.15.1.2318-1.8.9")
+    );
+    assert_eq!(promotions.recommended.as_deref(), Some("1.8.9-11.15.1.9"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn absent_promoted_final_is_not_replaced_by_a_lone_preview() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (origin, task) = fixture(vec![
+        (200, "", xml(&["1.20.1-47.4.28-preview.2"])),
+        (
+            200,
+            "",
+            br#"{"promos":{"1.20.1-latest":"47.4.28"}}"#.to_vec(),
+        ),
+    ])
+    .await?;
+    let context = context(root.path(), false, 0)?;
+    let builds = super::versions_from("1.20.1", &context, &origin).await?;
+    let status =
+        super::promotions_from("1.20.1", &builds, &context, &format!("{origin}promos.json"))
+            .await?;
+    task.await??;
+    assert_eq!(status.latest, None);
+    assert_eq!(builds[0].stable, Some(false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn equal_forge_bases_rank_final_then_numeric_prereleases() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (origin, task) = fixture(vec![(
+        200,
+        "",
+        xml(&[
+            "1.20.1-47.4.28-beta.9",
+            "1.20.1-47.4.28",
+            "1.20.1-47.4.28-beta.10",
+            "1.20.1-47.4.28-opaque",
+        ]),
+    )])
+    .await?;
+    let builds = super::versions_from("1.20.1", &context(root.path(), false, 0)?, &origin).await?;
+    task.await??;
+    assert_eq!(
+        builds
+            .iter()
+            .map(|build| (build.version.as_str(), build.stable))
+            .collect::<Vec<_>>(),
+        [
+            ("1.20.1-47.4.28", Some(true)),
+            ("1.20.1-47.4.28-beta.10", Some(false)),
+            ("1.20.1-47.4.28-beta.9", Some(false)),
+            ("1.20.1-47.4.28-opaque", None),
+        ]
     );
     Ok(())
 }

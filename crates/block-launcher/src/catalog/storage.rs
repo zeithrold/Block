@@ -1,4 +1,6 @@
 //! Atomic catalog section updates; all game data survives metadata deletion.
+#[cfg(test)]
+pub(super) mod fence;
 use super::game_directory::{open_lock, reject_symlink};
 use super::validation::validate_snapshot;
 use super::{
@@ -134,6 +136,8 @@ impl Catalog {
                 state.instances.iter().any(|item| item.id == id),
                 "instance no longer exists"
             );
+            #[cfg(test)]
+            fence::revoke(&self.root, id)?;
             state.instances.retain(|item| item.id != id);
             Ok(())
         })

@@ -8,6 +8,8 @@ use crate::modpack::{
 
 mod review;
 pub use review::{inspect_batch, inspect_fresh_cancellable};
+#[cfg(test)]
+mod staging;
 
 trait Source: Read + Seek {}
 impl<T: Read + Seek> Source for T {}

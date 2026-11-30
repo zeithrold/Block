@@ -31,10 +31,15 @@ use super::{
 };
 use crate::Language;
 
+#[path = "quick_import.rs"]
+mod quick_import;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum Page {
     #[default]
     Sources,
+    Quick,
+    QuickDetails(String),
     List,
     Progress,
     Results,
@@ -43,6 +48,7 @@ pub(super) enum Page {
 
 #[derive(Clone, Debug)]
 pub(super) enum Action {
+    OpenQuickDetails(String),
     OpenDataPolicy(String),
     SelectDataPolicy(String, DataPolicy),
     ApplyDataPolicy(String),
@@ -116,7 +122,10 @@ pub(super) struct State {
     pub selections: BTreeMap<String, ImportSelection>,
     confirmed: BTreeMap<String, DataConfirmation>,
 
+    policy_draft: Option<DataPolicy>,
     policy_focus: Option<gpui::FocusHandle>,
+    quick_focus: RefCell<BTreeMap<String, gpui::FocusHandle>>,
+    quick_opener: Option<gpui::FocusHandle>,
     radio_focus: RefCell<std::collections::HashMap<String, gpui::FocusHandle>>,
     adjust_focus: RefCell<BTreeMap<String, gpui::FocusHandle>>,
     pub submitted: Vec<String>,
@@ -126,6 +135,7 @@ pub(super) struct State {
     pub scroll: ScrollHandle,
     pub source_scroll: ScrollHandle,
     pub list_scroll: ScrollHandle,
+    quick_scroll: ScrollHandle,
 
     pub error: Option<crate::i18n::UiText>,
 }
@@ -142,7 +152,10 @@ impl Default for State {
             selections: BTreeMap::new(),
             confirmed: BTreeMap::new(),
 
+            policy_draft: None,
             policy_focus: None,
+            quick_focus: RefCell::new(BTreeMap::new()),
+            quick_opener: None,
             radio_focus: RefCell::new(std::collections::HashMap::new()),
             adjust_focus: RefCell::new(BTreeMap::new()),
             submitted: Vec::new(),
@@ -152,6 +165,7 @@ impl Default for State {
             scroll: ScrollHandle::new(),
             source_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
+            quick_scroll: ScrollHandle::new(),
 
             error: None,
         }
@@ -175,6 +189,15 @@ impl State {
     fn can_edit_policy(&self, id: &str) -> bool {
         !self.running
             && matches!(self.pages.active(), Page::DataPolicy(current) if current.as_str() == id)
+    }
+
+    fn edited_policy(&self, candidate: &GameCandidate) -> Option<DataPolicy> {
+        self.policy_draft
+            .filter(|_| self.can_edit_policy(&candidate.id))
+            .or_else(|| {
+                self.selection(candidate)
+                    .map(|selection| selection.data_policy)
+            })
     }
 
     fn is_confirmed(&self, id: &str) -> bool {
@@ -237,7 +260,10 @@ impl State {
     }
 
     fn can_submit(&self) -> bool {
-        if self.running || self.discovery.is_some() {
+        if self.running
+            || self.discovery.is_some()
+            || matches!(self.pages.active(), Page::Quick | Page::QuickDetails(_))
+        {
             return false;
         }
         let selected = self
@@ -251,7 +277,7 @@ impl State {
                 .all(|candidate| self.selection(candidate).is_some())
     }
 
-    fn confirm_data_policy(&mut self, id: &str) -> anyhow::Result<()> {
+    fn resolve_edited_selection(&self, id: &str) -> anyhow::Result<ImportSelection> {
         let candidate = self
             .report
             .as_ref()
@@ -264,25 +290,26 @@ impl State {
             .filter(|candidate| self.can_import(candidate))
             .ok_or_else(|| anyhow::anyhow!("The import source is no longer available"))?;
         let policy = self
-            .selection(candidate)
-            .ok_or_else(|| anyhow::anyhow!("Choose a valid game data location"))?
-            .data_policy;
-        let game_directory = candidate.data_directory(policy)?;
+            .edited_policy(candidate)
+            .ok_or_else(|| anyhow::anyhow!("Choose a valid game data location"))?;
+        Ok(ImportSelection {
+            candidate: candidate.clone(),
+            data_policy: policy,
+            game_directory: candidate.data_directory(policy)?,
+        })
+    }
+
+    fn confirm_data_policy(&mut self, id: &str) -> anyhow::Result<()> {
+        let selection = self.resolve_edited_selection(id)?;
         let confirmation = DataConfirmation {
-            resource_directory: candidate.resource_directory.clone(),
-            evidence: candidate.data.clone(),
-            policy,
-            game_directory: game_directory.clone(),
+            resource_directory: selection.candidate.resource_directory.clone(),
+            evidence: selection.candidate.data.clone(),
+            policy: selection.data_policy,
+            game_directory: selection.game_directory.clone(),
         };
-        self.selections.insert(
-            id.into(),
-            ImportSelection {
-                candidate: candidate.clone(),
-                data_policy: policy,
-                game_directory,
-            },
-        );
+        self.selections.insert(id.into(), selection);
         self.confirmed.insert(id.into(), confirmation);
+        self.policy_draft = None;
         Ok(())
     }
 
@@ -455,6 +482,12 @@ impl State {
 
     pub(super) fn chrome(&self, language: Language) -> (String, String, f32) {
         match self.pages.active() {
+            Page::Quick => (
+                tr!(language, "import.quick.title"),
+                tr!(language, "import.quick.subtitle"),
+                560.,
+            ),
+            Page::QuickDetails(_) => (tr!(language, "import.quick.details"), String::new(), 620.),
             Page::Sources => (
                 tr!(language, "surface.import_games"),
                 tr!(language, "import.header.choose"),
@@ -567,6 +600,7 @@ impl Block {
                 | Action::View(_)
                 | Action::All
                 | Action::OpenDataPolicy(_)
+                | Action::OpenQuickDetails(_)
                 | Action::SelectDataPolicy(_, _)
                 | Action::Back,
             ) => state.running,
@@ -706,6 +740,9 @@ impl Block {
         _window: &mut Window,
         _cx: &mut Context<'_, Self>,
     ) {
+        self.shell.import_games.policy_draft = None;
+        self.shell.import_games.policy_focus = None;
+        self.shell.import_games.quick_opener = None;
         if !self.setup_incomplete() {
             self.shell.import_games.discovery = None;
         }
@@ -721,6 +758,7 @@ impl Block {
         cx: &mut Context<'_, Self>,
     ) {
         match action {
+            Action::OpenQuickDetails(id) => self.open_quick_details(id, window, cx),
             Action::OpenDataPolicy(id) => {
                 let now = cx.background_executor().now();
                 let reduced = self.motion_preferences().reduced();
@@ -729,6 +767,7 @@ impl Block {
                     return;
                 }
 
+                state.policy_draft = None;
                 state.policy_focus = Some(state.policy_action_focus(&id, cx));
                 let policy = state
                     .candidates(state.source)
@@ -763,15 +802,8 @@ impl Block {
                         .find(|candidate| candidate.id == id)
                 }) {
                     match candidate.data_directory(data_policy) {
-                        Ok(game_directory) => {
-                            state.selections.insert(
-                                id.clone(),
-                                ImportSelection {
-                                    candidate: candidate.clone(),
-                                    data_policy,
-                                    game_directory,
-                                },
-                            );
+                        Ok(_) => {
+                            state.policy_draft = Some(data_policy);
                             state.error = None;
                         }
                         Err(error) => {
@@ -800,8 +832,26 @@ impl Block {
                 let now = cx.background_executor().now();
                 let reduced = self.motion_preferences().reduced();
                 let state = &mut self.shell.import_games;
+                // Back keeps an unconfirmed choice for source switching; closing
+                // the sheet instead discards the current page's draft.
+                if let Page::DataPolicy(id) = state.pages.active()
+                    && state.policy_draft.is_some()
+                {
+                    match state.resolve_edited_selection(id) {
+                        Ok(selection) => {
+                            state.selections.insert(id.clone(), selection);
+                        }
+                        Err(error) => {
+                            state.error = Some(crate::i18n::UiText::Raw(error.to_string()))
+                        }
+                    }
+                }
+                state.policy_draft = None;
                 state.pages.back(MotionTime { now, reduced });
                 if let Some(focus) = state.policy_focus.take() {
+                    focus.focus(window, cx);
+                }
+                if let Some(focus) = state.quick_opener.take() {
                     focus.focus(window, cx);
                 }
             }
@@ -989,9 +1039,7 @@ impl Block {
         };
         let language = self.language();
         let version = candidate_version_label(candidate, language);
-        let selected = state
-            .selection(candidate)
-            .map(|selection| selection.data_policy);
+        let selected = state.edited_policy(candidate);
         let choices = [
             (
                 "shared",
@@ -1578,6 +1626,16 @@ impl Block {
             window,
             |page, active| {
                 let (id, scroll, content) = match page {
+                    Page::Quick => (
+                        "quick-discovery",
+                        &state.quick_scroll,
+                        self.render_quick_discovery(active, cx),
+                    ),
+                    Page::QuickDetails(id) => (
+                        "quick-game-detail",
+                        &state.scroll,
+                        self.render_quick_details(id, active, cx),
+                    ),
                     Page::Sources => (
                         "import-sources-content",
                         &state.source_scroll,
@@ -1611,14 +1669,19 @@ impl Block {
     ) -> gpui::AnyElement {
         let state = &self.shell.import_games;
         let language = self.language();
-        let selected_count = state
-            .eligible_ids()
-            .iter()
-            .filter(|id| state.selected.contains(*id))
-            .count();
         let body = self.render_import_pages(window, cx);
         let mut footer = div().flex().flex_col().gap_2();
-        if state.running {
+        if matches!(state.pages.active(), Page::Quick | Page::QuickDetails(_)) {
+            if state.pages.active() == &Page::Quick {
+                footer = footer.child(self.button_with_variant(
+                    "quick-manual-add",
+                    tr!(language, "import.quick.manual"),
+                    UiAction::ImportGames(Action::New),
+                    ButtonVariant::Primary,
+                    cx,
+                ));
+            }
+        } else if state.running {
             footer = footer
                 .child(self.button(
                     "import-stop",
@@ -1632,7 +1695,7 @@ impl Block {
             let can_apply = state.candidates(state.source).into_iter().any(|candidate| {
                 candidate.id == *id
                     && state.can_import(candidate)
-                    && state.selection(candidate).is_some()
+                    && state.edited_policy(candidate).is_some()
             });
             footer = footer.child(components::button(
                 "import-policy-done",
@@ -1677,7 +1740,11 @@ impl Block {
                 cx,
             ));
         } else {
-            let n = selected_count;
+            let n = state
+                .eligible_ids()
+                .iter()
+                .filter(|id| state.selected.contains(*id))
+                .count();
             if state.pages.active() == &Page::Sources {
                 footer = footer.child(self.button_with_variant(
                     "import-new",

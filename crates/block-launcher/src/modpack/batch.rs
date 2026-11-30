@@ -9,6 +9,10 @@ use std::{
 };
 
 mod budget;
+#[cfg(test)]
+pub(super) mod copy;
+#[cfg(test)]
+pub(crate) mod operation;
 mod profile_evidence;
 mod profile_members;
 mod projection;
@@ -103,3 +107,6 @@ impl Plans {
         budget::check_batch(&selected).map_err(SelectionError::Batch)
     }
 }
+
+#[cfg(test)]
+mod projection_tests;

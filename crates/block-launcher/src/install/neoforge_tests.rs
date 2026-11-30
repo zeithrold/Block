@@ -513,7 +513,7 @@ async fn catalog_filters_numeric_builds_game_patches_snapshots_and_historical_ar
             builds
         );
         if minecraft == "1.20.1" {
-            assert!(builds.iter().all(|build| build.stable));
+            assert!(builds.iter().all(|build| build.stable == Some(true)));
         }
     }
     Ok(())

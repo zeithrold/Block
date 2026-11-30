@@ -16,7 +16,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoaderVersion {
     pub version: String,
-    pub stable: bool,
+    pub stable: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -167,24 +167,29 @@ fn builds_from_list(
         if entry.intermediary.version != minecraft {
             continue;
         }
-        let stable = entry
-            .loader
-            .stable
-            .unwrap_or_else(|| !entry.loader.version.contains('-'));
         if !builds
             .iter()
             .any(|build: &LoaderVersion| build.version == entry.loader.version)
         {
             builds.push(LoaderVersion {
                 version: entry.loader.version,
-                stable,
+                stable: entry.loader.stable,
             });
         }
     }
     if builds.is_empty() {
         return no_builds(loader, minecraft);
     }
-    Ok(builds)
+    let mut builds: Vec<_> = builds
+        .into_iter()
+        .map(|build| (semver::Version::parse(&build.version).ok(), build))
+        .collect();
+    builds.sort_by(|(left_rank, left), (right_rank, right)| {
+        right_rank
+            .cmp(left_rank)
+            .then_with(|| right.version.cmp(&left.version))
+    });
+    Ok(builds.into_iter().map(|(_, build)| build).collect())
 }
 
 fn no_builds<T>(loader: &str, minecraft: &str) -> anyhow::Result<T> {
@@ -569,12 +574,12 @@ mod tests {
                 assert!(
                     builds
                         .iter()
-                        .any(|build| build.version == "0.30.1" && build.stable)
+                        .any(|build| build.version == "0.30.1" && build.stable == Some(true))
                 );
                 assert!(
                     builds
                         .iter()
-                        .any(|build| build.version == "0.31.0-beta.4" && !build.stable)
+                        .any(|build| build.version == "0.31.0-beta.4" && build.stable.is_none())
                 );
             }
             Err(error) => assert!(
@@ -582,6 +587,47 @@ mod tests {
                 "valid loader list must parse: {error}"
             ),
         }
+    }
+
+    #[test]
+    fn catalog_distinguishes_unreported_stability_from_an_explicit_preview() -> anyhow::Result<()> {
+        let builds = builds_from_list(
+            br#"[
+            {"loader":{"version":"0.30.1"},"intermediary":{"version":"1.20.1"}},
+            {"loader":{"version":"0.30.0","stable":false},"intermediary":{"version":"1.20.1"}}
+        ]"#,
+            "Quilt",
+            "1.20.1",
+        )?;
+        let catalog = serde_json::to_value(builds)?;
+        assert_eq!(catalog[0]["stable"], serde_json::Value::Null);
+        assert_eq!(catalog[1]["stable"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn unordered_quilt_catalog_ranks_prereleases_without_inventing_stability() -> anyhow::Result<()>
+    {
+        let bytes = br#"[
+            {"loader":{"version":"0.30.1"},"intermediary":{"version":"1.20.1"}},
+            {"loader":{"version":"0.31.0-beta.9"},"intermediary":{"version":"1.20.1"}},
+            {"loader":{"version":"0.31.0-beta.10"},"intermediary":{"version":"1.20.1"}},
+            {"loader":{"version":"0.29.2","stable":true},"intermediary":{"version":"1.20.1"}}
+        ]"#;
+        let builds = builds_from_list(bytes, "Quilt", "1.20.1")?;
+        assert_eq!(
+            builds
+                .iter()
+                .map(|build| (build.version.as_str(), build.stable))
+                .collect::<Vec<_>>(),
+            [
+                ("0.31.0-beta.10", None),
+                ("0.31.0-beta.9", None),
+                ("0.30.1", None),
+                ("0.29.2", Some(true)),
+            ]
+        );
+        Ok(())
     }
 
     #[tokio::test]

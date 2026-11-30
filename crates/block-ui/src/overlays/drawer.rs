@@ -213,7 +213,12 @@ impl DrawerLayer {
         let now = cx.background_executor().now();
         drag.update(f32::from(event.position.y), now);
         if drag.release(now, active.height) {
-            active.offset = drag.offset();
+            let quick_detail = active.owner.upgrade().is_some_and(|owner| {
+                owner
+                    .read(cx)
+                    .import_drawer_in_quick_detail(active.revision)
+            });
+            active.offset = if quick_detail { 0. } else { drag.offset() };
             let owner = active.owner.clone();
             let revision = active.revision;
             // Closing updates both product and presentation; settle this borrow
@@ -595,7 +600,10 @@ impl DrawerLayer {
                             .children(slots.leading.map(button))
                             .child(frame.title_row())
                             .children(slots.trailing.map(button))
-                            .child(close),
+                            .children(
+                                (!owner.read(cx).import_drawer_in_quick_detail(revision))
+                                    .then_some(close),
+                            ),
                     )
                     .child(
                         div()

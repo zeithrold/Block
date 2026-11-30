@@ -454,6 +454,9 @@ fn initialization_opens_the_setup_center_and_a_report_only_reports_a_count(
 ) {
     let result = (|| -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
+        let source = root.path().join("source");
+        fs::create_dir(&source)?;
+        fs::write(source.join("options.txt"), "untouched")?;
         let (engine, _messages) = Engine::with_root(root.path().to_owned())?;
         let (view, cx) = crate::test_support::window(cx, move |window, cx| {
             let mut view = crate::tests::test_view(window, cx);
@@ -487,10 +490,15 @@ fn initialization_opens_the_setup_center_and_a_report_only_reports_a_count(
                 request
             })
         });
-        cx.simulate_resize(gpui::size(gpui::px(1152.), gpui::px(720.)));
+        cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(720.)));
         cx.run_until_parked();
         view.update(cx, |view, cx| {
-            view.receive_game_discovery(request, discovery_report());
+            let mut report = discovery_report();
+            report.candidates[0].resource_directory = source.clone();
+            report.candidates[0].loader = None;
+            report.candidates[0].minecraft_version = None;
+            report.candidates[0].metadata_warning = Some("Fixture metadata warning".into());
+            view.receive_game_discovery(request, report);
             cx.notify();
         });
         cx.run_until_parked();
@@ -502,22 +510,19 @@ fn initialization_opens_the_setup_center_and_a_report_only_reports_a_count(
             }),
             "three of the four discovered games are importable"
         );
-        assert!(
-            crate::test_support::control_bounds(cx, "setup-import-badge").is_some(),
-            "the game task must show the discovered importable count"
-        );
-        let import_badge = bounds(cx, "setup-import-badge")?;
-        let status_badge = bounds(cx, "setup-game-status")?;
-        assert_eq!(status_badge.size.height, import_badge.size.height);
-        assert_eq!(status_badge.center().y, import_badge.center().y);
-        assert!(import_badge.right() < status_badge.left());
+        assert!(crate::test_support::control_bounds(cx, "setup-import-badge").is_none());
         let game_description = description(cx, "setup-game").context("Game row description")?;
         let language = crate::Language::English;
-        assert!(game_description.contains(&tr!(language, "setup.import.badge", count = 3)));
+        assert!(game_description.contains("3 available to import"));
         assert!(game_description.contains(&tr!(language, "setup.status.notConfigured")));
         assert!(crate::test_support::control_bounds(cx, "setup-import-game").is_none());
         assert!(crate::test_support::control_bounds(cx, "setup-rescan").is_none());
         let game = bounds(cx, "setup-game")?;
+        let status_badge = bounds(cx, "setup-game-status")?;
+        assert!(
+            status_badge.top() - game.top() < gpui::px(22.),
+            "the status belongs on the title line"
+        );
         cx.simulate_click(game.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         assert!(
@@ -533,17 +538,67 @@ fn initialization_opens_the_setup_center_and_a_report_only_reports_a_count(
             )),
             "clicking Game must open its import prompt"
         );
+        inspect_quick_details_and_return_to_candidate(&view, cx)?;
         crate::test_support::press(cx, "escape");
         cx.run_until_parked();
         assert!(view.read_with(cx, |view, _| !view.shell.surfaces.is_open()
             && view.shell.first_run.stage == Stage::Overview));
-        view.update_in(cx, |view, window, cx| {
-            view.handle(UiAction::FirstRun(FirstRunAction::Game), window, cx);
-            view.handle_import_games(ImportAction::New, window, cx);
-        });
+        assert_eq!(
+            cx.update(
+                |window, _| gpui_base::test_support::find(window, &[], &"setup-game".into())
+                    .and_then(|node| node.focused())
+            ),
+            Some(true),
+            "root Escape restores the original Game trigger"
+        );
+        crate::test_support::press(cx, "enter");
+        cx.run_until_parked();
+        let close = bounds(cx, "drawer-close")?.center();
+        cx.simulate_click(close, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| !view.shell.surfaces.is_open()
+            && view.shell.first_run.stage == Stage::Overview));
+        assert_eq!(
+            cx.update(
+                |window, _| gpui_base::test_support::find(window, &[], &"setup-game".into())
+                    .and_then(|node| node.focused())
+            ),
+            Some(true),
+            "root × restores focus to the Overview Game trigger"
+        );
+        assert!(
+            block_launcher::catalog::Catalog::open(root.path())?
+                .snapshot()?
+                .instances
+                .is_empty()
+        );
+        assert_eq!(fs::read_to_string(source.join("options.txt"))?, "untouched");
+        assert_eq!(fs::read_dir(&source)?.count(), 1);
+        let draft = view.update_in(cx, |view, window, cx| {
+            view.handle(UiAction::FirstRun(FirstRunAction::Custom), window, cx);
+            let Some(crate::Form::Instance(form)) = &view.form else {
+                anyhow::bail!("expected instance draft");
+            };
+            form.name
+                .update(cx, |field, cx| field.set_value("Keep this draft", cx));
+            let id = form.name.entity_id();
+            view.handle(UiAction::FirstRun(FirstRunAction::Back), window, cx);
+            Ok::<_, anyhow::Error>(id)
+        })?;
+        cx.run_until_parked();
+        let game = bounds(cx, "setup-game")?.center();
+        cx.simulate_click(game, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let manual = bounds(cx, "quick-manual-add")?.center();
+        cx.simulate_click(manual, gpui::Modifiers::none());
         cx.run_until_parked();
         assert!(view.read_with(cx, |view, _| !view.shell.surfaces.is_open()
             && view.shell.first_run.stage == Stage::GameChoice));
+        assert!(view.read_with(cx, |view, _| view.wizard_task_active()));
+        assert!(view.read_with(cx, |view, cx| matches!(&view.form,
+            Some(crate::Form::Instance(form))
+                if form.name.entity_id() == draft && form.name.read(cx).value(cx) == "Keep this draft"
+        )));
         assert!(crate::test_support::control_bounds(cx, "setup-import-game").is_some());
         assert!(
             bounds(cx, "setup-recommended")?.origin.y < bounds(cx, "setup-custom")?.origin.y
@@ -570,6 +625,77 @@ fn initialization_opens_the_setup_center_and_a_report_only_reports_a_count(
     assert!(result.is_ok(), "{result:?}");
 }
 
+fn inspect_quick_details_and_return_to_candidate(
+    view: &gpui::Entity<crate::Block>,
+    cx: &mut gpui::VisualTestContext,
+) -> anyhow::Result<()> {
+    let details = bounds(cx, "quick-details-adjacent-one")?;
+    cx.simulate_click(details.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let detail = bounds(cx, "quick-game-detail")?;
+    assert!(crate::test_support::control_bounds(cx, "quick-discovery").is_none());
+    for fact in [
+        "quick-resource-path",
+        "quick-local-version",
+        "quick-loader",
+        "quick-metadata-warning",
+    ] {
+        bounds(cx, fact)?;
+    }
+    let java = bounds(cx, "quick-java-runtime")?;
+    assert!(
+        java.top() >= detail.top()
+            && java.bottom() <= detail.bottom()
+            && java.top() < java.bottom()
+            && java.bottom() <= bounds(cx, "quick-loader")?.top(),
+        "the Java fact is visible before the loader without a Minecraft version"
+    );
+    bounds(cx, "import-header-back")?;
+    cx.update(|window, _| {
+        let drawer = gpui::ElementId::from("block-drawer");
+        let back = gpui::ElementId::from("import-header-back");
+        let buttons: Vec<_> = gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|node| {
+                node.path().contains(&drawer)
+                    && matches!(node.role(), Some(gpui::Role::Button | gpui::Role::Link))
+            })
+            .collect();
+        assert!(
+            matches!(buttons.as_slice(), [node] if node.path().last() == Some(&back)),
+            "Back must be the only action in the detail Drawer: {buttons:?}"
+        );
+    });
+    for action in [
+        "quick-minecraft-version",
+        "quick-data-path",
+        "import-add",
+        "import-policy-done",
+    ] {
+        assert!(
+            crate::test_support::control_bounds(cx, action).is_none(),
+            "{action}"
+        );
+    }
+    crate::test_support::press(cx, "escape");
+    cx.run_until_parked();
+    assert!(
+        view.read_with(cx, |view, _| view.shell.surfaces.is_open()),
+        "nested Escape must not dismiss the Drawer"
+    );
+    assert_eq!(
+        cx.update(|window, _| gpui_base::test_support::find(
+            window,
+            &[],
+            &"quick-details-adjacent-one".into()
+        )
+        .and_then(|node| node.focused())),
+        Some(true),
+        "nested Escape returns to the actual candidate action"
+    );
+    Ok(())
+}
+
 #[gpui::test]
 fn late_discovery_keeps_choice_order_and_saved_imports_stop_reminding(
     cx: &mut gpui::TestAppContext,
@@ -593,6 +719,10 @@ fn late_discovery_keeps_choice_order_and_saved_imports_stop_reminding(
         cx.run_until_parked();
         assert!(bounds(cx, "setup-recommended")?.origin.y < bounds(cx, "setup-custom")?.origin.y);
         assert!(bounds(cx, "setup-custom")?.origin.y < bounds(cx, "setup-import-game")?.origin.y);
+        crate::test_support::press(cx, "tab");
+        cx.run_until_parked();
+        let before = cx.update(|window, cx| window.focused(cx));
+        assert!(before.is_some());
         view.update(cx, |view, cx| {
             view.receive_game_discovery(request, discovery_report());
             assert!(
@@ -602,6 +732,7 @@ fn late_discovery_keeps_choice_order_and_saved_imports_stop_reminding(
             cx.notify();
         });
         cx.run_until_parked();
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), before);
         assert!(
             bounds(cx, "setup-custom")?.origin.y < bounds(cx, "setup-import-game")?.origin.y,
             "a late report must not move Import ahead of the current click targets"
@@ -627,7 +758,8 @@ fn late_discovery_keeps_choice_order_and_saved_imports_stop_reminding(
             view.handle(UiAction::FirstRun(FirstRunAction::Back), window, cx);
         });
         cx.run_until_parked();
-        assert!(crate::test_support::control_bounds(cx, "setup-import-badge").is_none());
+        let game_description = description(cx, "setup-game").context("Game row description")?;
+        assert!(!game_description.contains("available to import"));
         view.update_in(cx, |view, window, cx| {
             view.handle(UiAction::FirstRun(FirstRunAction::Game), window, cx);
             assert!(!view.shell.surfaces.is_open());
@@ -650,7 +782,7 @@ fn import_library_is_readonly_on_sources_and_candidates(cx: &mut gpui::TestAppCo
     });
     cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(720.)));
     for (action, control) in [
-        (UiAction::FirstRun(FirstRunAction::Game), "import-new"),
+        (UiAction::FirstRun(FirstRunAction::Import), "import-new"),
         (
             UiAction::ImportGames(ImportAction::View(SourceKind::OfficialLauncher)),
             "import-select-all",
@@ -682,7 +814,7 @@ fn rescan_keeps_escape_in_the_drawer_until_its_late_report(cx: &mut gpui::TestAp
         });
         cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(720.)));
         view.update_in(cx, |view, window, cx| {
-            view.handle(UiAction::FirstRun(FirstRunAction::Game), window, cx);
+            view.handle(UiAction::FirstRun(FirstRunAction::Import), window, cx);
         });
         cx.run_until_parked();
         let retry = bounds(cx, "import-rescan")?;
@@ -713,7 +845,7 @@ fn rescan_keeps_escape_in_the_drawer_until_its_late_report(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-fn nonpositive_discovery_states_do_not_show_a_green_import_badge(cx: &mut gpui::TestAppContext) {
+fn nonpositive_discovery_states_do_not_show_an_import_count(cx: &mut gpui::TestAppContext) {
     let (view, cx) = crate::test_support::window(cx, |window, cx| {
         let mut view = crate::tests::test_view(window, cx);
         view.preferences.reduce_motion = true;
@@ -758,8 +890,9 @@ fn nonpositive_discovery_states_do_not_show_a_green_import_badge(cx: &mut gpui::
         });
         cx.run_until_parked();
         assert!(crate::test_support::control_bounds(cx, "setup-game").is_some());
+        let game_description = description(cx, "setup-game");
         assert!(
-            crate::test_support::control_bounds(cx, "setup-import-badge").is_none(),
+            game_description.is_some_and(|text| !text.contains("available to import")),
             "loading, failure, empty and unscanned states must not advertise a positive count"
         );
         view.update_in(cx, |view, window, cx| {
@@ -1628,7 +1761,7 @@ fn cancelled_game_wizard_releases_its_click_barrier_before_continue(cx: &mut gpu
 }
 
 #[gpui::test]
-fn game_choice_disables_only_recommendation_while_versions_load(cx: &mut gpui::TestAppContext) {
+fn quick_preset_is_available_while_the_catalog_loads(cx: &mut gpui::TestAppContext) {
     let (view, cx) = crate::test_support::window(cx, |window, cx| {
         let mut view = crate::tests::test_view(window, cx);
         view.preferences.reduce_motion = true;
@@ -1640,7 +1773,7 @@ fn game_choice_disables_only_recommendation_while_versions_load(cx: &mut gpui::T
     cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(720.)));
     cx.run_until_parked();
     for (id, disabled) in [
-        ("setup-recommended", true),
+        ("setup-recommended", false),
         ("setup-custom", false),
         ("setup-import-pack", false),
         ("setup-import-game", false),
@@ -1654,16 +1787,14 @@ fn game_choice_disables_only_recommendation_while_versions_load(cx: &mut gpui::T
             "{id}"
         );
     }
-    assert!(
-        crate::test_support::control_bounds(cx, "setup-recommended-wait").is_some(),
-        "the wait ring stays visible with reduced motion"
-    );
+    assert!(crate::test_support::control_bounds(cx, "setup-recommended-wait").is_none());
     assert!(crate::test_support::control_bounds(cx, "setup-reload-versions").is_none());
     assert_eq!(
         description(cx, "setup-recommended"),
         Some(tr!(
             crate::Language::English,
-            "setup.game_choice.recommended_loading"
+            "setup.game_choice.recommended",
+            version = "26.3"
         ))
     );
     let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
@@ -1675,41 +1806,27 @@ fn game_choice_disables_only_recommendation_while_versions_load(cx: &mut gpui::T
     };
     click(cx, "setup-recommended");
     cx.run_until_parked();
-    assert!(view.read_with(cx, |view, _| view.shell.first_run.stage
-        == Stage::GameChoice
-        && view.form.is_none()));
-    click(cx, "setup-custom");
-    cx.run_until_parked();
-    assert!(view.read_with(cx, |view, _| view.shell.first_run.stage
+    assert!(view.read_with(cx, |view, cx| view.shell.first_run.stage
         == Stage::GameWizard
-        && matches!(&view.form, Some(super::Form::Instance(_)))));
+        && matches!(&view.form, Some(super::Form::Instance(form))
+            if form.version.read(cx).value(cx) == "26.3"
+                && form.loader == block_launcher::catalog::LoaderKind::Vanilla)));
 }
 
 #[gpui::test]
-fn recommended_game_prefills_the_displayed_release_or_built_in_fallback(
+fn recommended_game_prefills_the_same_fixed_version_after_any_catalog_result(
     cx: &mut gpui::TestAppContext,
 ) {
     use block_launcher::manifest::model::VersionType;
     let language = crate::Language::English;
-    for (result, expected_version, description_key) in [
-        (
-            Ok(vec![
-                version_entry("24w14a", VersionType::Snapshot),
-                version_entry("1.20.6", VersionType::Release),
-            ]),
-            "1.20.6",
-            "setup.game_choice.recommended",
-        ),
-        (
-            Err("fixture network error".into()),
-            "1.21.1",
-            "setup.game_choice.recommended_fallback",
-        ),
-        (
-            Ok(vec![version_entry("24w14a", VersionType::Snapshot)]),
-            "1.21.1",
-            "setup.game_choice.recommended_fallback",
-        ),
+    let expected_version = "26.3";
+    for result in [
+        Ok(vec![
+            version_entry("24w14a", VersionType::Snapshot),
+            version_entry("1.20.6", VersionType::Release),
+        ]),
+        Err("fixture network error".into()),
+        Ok(vec![version_entry("24w14a", VersionType::Snapshot)]),
     ] {
         let (sender, receiver) = tokio::sync::mpsc::channel(1);
         let (view, cx) = crate::test_support::window(cx, move |window, cx| {
@@ -1731,7 +1848,11 @@ fn recommended_game_prefills_the_displayed_release_or_built_in_fallback(
         cx.run_until_parked();
         assert_eq!(
             description(cx, "setup-recommended"),
-            Some(tr!(language, description_key, version = expected_version))
+            Some(tr!(
+                language,
+                "setup.game_choice.recommended",
+                version = expected_version
+            ))
         );
         assert!(crate::test_support::control_bounds(cx, "setup-recommended-wait").is_none());
         let recommended = bounds(cx, "setup-recommended");

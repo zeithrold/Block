@@ -228,7 +228,7 @@ async fn versions_from(
         .into_iter()
         .map(|(version, rank)| super::fabric::LoaderVersion {
             version,
-            stable: rank.pre.is_empty(),
+            stable: Some(rank.pre.is_empty()),
         })
         .collect())
 }

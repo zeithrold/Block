@@ -105,3 +105,141 @@ fn read_member(
     check_cancel(cancel)?;
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Cursor, Write as _};
+
+    use anyhow::Context as _;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    use super::{CancellationToken, Entry, Evidence, Snapshot, ZipArchive, read};
+    use crate::modpack::batch::profile_evidence::Field;
+
+    const FIRST: &[u8] = br#"{"profiles":{"garden":{"lastVersionId":"A","gameDir":"."}}}"#;
+    const SECOND: &[u8] =
+        br#"{"profiles":{"garden":{"lastVersionId":"B","gameDir":"versions/B"}}}"#;
+
+    fn intake(
+        members: &[(&str, Option<&[u8]>)],
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Vec<Evidence>> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        for (name, bytes) in members {
+            match bytes {
+                Some(bytes) => {
+                    writer.start_file(*name, options)?;
+                    writer.write_all(bytes)?;
+                }
+                None => writer.add_directory(*name, options)?,
+            }
+        }
+        let mut archive = ZipArchive::new(writer.finish()?)?;
+        let entries = (0..archive.len())
+            .map(|index| {
+                let file = archive.by_index(index)?;
+                Ok(Entry {
+                    index,
+                    path: file.name().trim_end_matches('/').to_owned(),
+                    directory: file.is_dir(),
+                    size: file.size(),
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        read(
+            Snapshot {
+                archive: &mut archive,
+                entries: &entries,
+                root: "Game",
+            },
+            cancel,
+        )
+    }
+
+    #[test]
+    fn decodes_only_the_two_exact_direct_members_in_slot_order() -> anyhow::Result<()> {
+        let evidence = intake(
+            &[
+                ("Game/launcher_profiles_microsoft_store.json", Some(SECOND)),
+                ("Game/nested/launcher_profiles.json", Some(b"ignored")),
+                ("GameOther/launcher_profiles.json", Some(b"ignored")),
+                ("launcher_profiles_microsoft_store.json", Some(b"ignored")),
+                ("Game/launcher_profiles.json.bak", Some(b"ignored")),
+                ("Game/launcher_profiles.json", Some(FIRST)),
+            ],
+            &CancellationToken::new(),
+        )?;
+        assert!(matches!(&evidence[..], [Evidence::ReusedKeyConflict(a, b)]
+            if a.version == Field::text("A") && a.directory == Field::text(".")
+            && b.version == Field::text("B") && b.directory == Field::text("versions/B")));
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_proven_absence_but_rejects_either_kind_of_directory() -> anyhow::Result<()> {
+        let cancel = CancellationToken::new();
+        let first = ("Game/launcher_profiles.json", Some(FIRST));
+        let absent = intake(
+            &[
+                first,
+                (
+                    "Game/Launcher_profiles_microsoft_store.json",
+                    Some(b"ignored"),
+                ),
+                (
+                    "GameOther/launcher_profiles_microsoft_store.json",
+                    Some(b"ignored"),
+                ),
+                (
+                    "Game/nested/launcher_profiles_microsoft_store.json",
+                    Some(b"ignored"),
+                ),
+            ],
+            &cancel,
+        )?;
+        assert!(matches!(&absent[..], [Evidence::Record(f)]
+            if f.version == Field::text("A") && f.directory == Field::text(".")));
+
+        for directory in [
+            ("Game/launcher_profiles_microsoft_store.json/", None),
+            (
+                "Game/launcher_profiles_microsoft_store.json/notes.txt",
+                Some(b"notes".as_slice()),
+            ),
+        ] {
+            let error = intake(&[first, directory], &cancel)
+                .err()
+                .context("accepted directory")?;
+            assert!(error.to_string().contains("not a file"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn enforces_the_inclusive_four_mib_member_bound() -> anyhow::Result<()> {
+        let mut bytes = FIRST.to_vec();
+        bytes.resize(4 * 1024 * 1024, b' ');
+        let cancel = CancellationToken::new();
+        let evidence = intake(&[("Game/launcher_profiles.json", Some(&bytes))], &cancel)?;
+        assert!(matches!(&evidence[..], [Evidence::Record(f)] if f.version == Field::text("A")));
+
+        bytes.push(b' ');
+        let error = intake(&[("Game/launcher_profiles.json", Some(&bytes))], &cancel)
+            .err()
+            .context("accepted oversized member")?;
+        assert!(format!("{error:#}").contains("member is too large"));
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_intake_does_not_return_evidence() -> anyhow::Result<()> {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let error = intake(&[("Game/launcher_profiles.json", Some(FIRST))], &cancel)
+            .err()
+            .context("returned evidence after cancellation")?;
+        assert!(error.to_string().contains("cancelled"));
+        Ok(())
+    }
+}

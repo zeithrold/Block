@@ -261,9 +261,10 @@ fn long_loader_build_list_scrolls_and_chooses_its_last_build(cx: &mut gpui::Test
                 builds: (0..COUNT)
                     .map(|index| LoaderVersion {
                         version: build(index),
-                        stable: true,
+                        stable: Some(true),
                     })
                     .collect(),
+                promotions: Default::default(),
                 load: CollectionLoad::Ready,
             }),
             ..TargetDraft::default()

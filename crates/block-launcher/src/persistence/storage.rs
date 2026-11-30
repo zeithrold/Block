@@ -1,5 +1,8 @@
 //! Native library/cache locations and recoverable, user-confirmed relocation.
 
+mod operation_namespace;
+pub use operation_namespace::create_operation_namespace;
+
 use anyhow::{Context as _, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
