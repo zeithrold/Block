@@ -1,7 +1,6 @@
 package launcher
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/zeithrold/block/internal/gamesession"
 )
 
 type GameExit struct {
@@ -25,8 +25,12 @@ func (e GameExit) Error() string {
 	return fmt.Sprintf("Minecraft exited with status %d", e.Code)
 }
 
-func (p Plan) Run(ctx context.Context, onlineAuthlib bool, sessionFor func(context.Context) (Session, error), stdout, stderr io.Writer) error {
+func (p Plan) Run(ctx context.Context, accountSelector string, stdout, stderr io.Writer, onStart func(player string) error) error {
 	if err := p.Validate(); err != nil {
+		return err
+	}
+	account, err := gamesession.Open(accountSelector)
+	if err != nil {
 		return err
 	}
 	lock := flock.New(filepath.Join(p.GameDir, ".block-launch.lock"))
@@ -39,7 +43,7 @@ func (p Plan) Run(ctx context.Context, onlineAuthlib bool, sessionFor func(conte
 		return fmt.Errorf("another Minecraft launch is using %s", p.GameDir)
 	}
 	var injector string
-	if onlineAuthlib {
+	if account.UsesAuthlib() {
 		injector, err = p.injector()
 		if err != nil {
 			return err
@@ -53,8 +57,11 @@ func (p Plan) Run(ctx context.Context, onlineAuthlib bool, sessionFor func(conte
 	if err := p.prepareFiles(ctx, natives); err != nil {
 		return err
 	}
-	session, err := sessionFor(ctx)
+	session, err := account.Acquire(ctx)
 	if err != nil {
+		return err
+	}
+	if err := onStart(session.Player); err != nil {
 		return err
 	}
 	args, err := p.args(session, natives, injector)
@@ -99,7 +106,7 @@ func (p Plan) injector() (string, error) {
 		return "", errors.New("this Authlib account requires authlib-injector\nSet authlib.injector in block.toml to the path of the injector JAR")
 	}
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(filepath.Dir(p.workspace.Root), path)
+		path = filepath.Join(filepath.Dir(p.workspace.root), path)
 	}
 	if strings.ContainsRune(path, '=') {
 		return "", errors.New("the resolved authlib.injector path cannot contain '='")
@@ -112,49 +119,4 @@ func (p Plan) injector() (string, error) {
 		return "", fmt.Errorf("authlib.injector must be a JAR file: %s", path)
 	}
 	return path, nil
-}
-
-type redactingWriter struct {
-	lock    *sync.Mutex
-	out     io.Writer
-	token   []byte
-	pending []byte
-}
-
-func (w *redactingWriter) Write(data []byte) (int, error) {
-	w.lock.Lock()
-	defer w.lock.Unlock()
-	if len(w.token) == 0 {
-		return w.out.Write(data)
-	}
-	size := len(data)
-	data = append(w.pending, data...)
-	w.pending = w.pending[:0]
-	for {
-		i := bytes.Index(data, w.token)
-		if i < 0 {
-			break
-		}
-		if _, err := w.out.Write(data[:i]); err != nil {
-			return 0, err
-		}
-		if _, err := io.WriteString(w.out, "[redacted]"); err != nil {
-			return 0, err
-		}
-		data = data[i+len(w.token):]
-	}
-	tail := min(len(data), len(w.token)-1)
-	for tail > 0 && !bytes.HasSuffix(data, w.token[:tail]) {
-		tail--
-	}
-	if _, err := w.out.Write(data[:len(data)-tail]); err != nil {
-		return 0, err
-	}
-	w.pending = append(w.pending, data[len(data)-tail:]...)
-	return size, nil
-}
-
-func (w *redactingWriter) flush() error {
-	_, err := w.out.Write(w.pending)
-	return err
 }

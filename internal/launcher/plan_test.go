@@ -3,7 +3,6 @@ package launcher
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"os"
@@ -14,56 +13,58 @@ import (
 	"testing"
 
 	"github.com/gofrs/flock"
+	"github.com/zeithrold/block/internal/accounts"
+	"github.com/zeithrold/block/internal/gamesession"
 	"github.com/zeithrold/block/internal/javaruntime"
 )
 
 func TestResolveAndPlanInheritedVersion(t *testing.T) {
 	w := NewWorkspace(t.TempDir())
-	file(t, w.Root, "versions/parent/parent.json", `{
+	file(t, w.root, "versions/parent/parent.json", `{
 		"id":"parent","type":"release","mainClass":"vanilla.Main","assetIndex":{"id":"game"},
 		"javaVersion":{"majorVersion":21},"downloads":{"client":{}},
 		"arguments":{"jvm":["-cp","${classpath}"],"game":["--username","${auth_player_name}","--gameDir","${game_directory}"]},
 		"libraries":[{"name":"test:lib:1"},{"name":"test:platform:1","rules":[{"action":"allow","os":{"name":"elsewhere"}}]}]
 	}`)
-	file(t, w.Root, "versions/child/child.json", `{
+	file(t, w.root, "versions/child/child.json", `{
 		"id":"child","inheritsFrom":"parent","mainClass":"loader.Main",
 		"arguments":{"game":[{"rules":[{"action":"allow","features":{"has_custom_resolution":true}}],"value":["--width","123"]},"--loader"]},
 		"libraries":[{"name":"test:lib:2"}]
 	}`)
-	file(t, w.Root, "versions/parent/parent.jar", "")
-	file(t, w.Root, "libraries/test/lib/2/lib-2.jar", "")
+	file(t, w.root, "versions/parent/parent.jar", "")
+	file(t, w.root, "libraries/test/lib/2/lib-2.jar", "")
 	hash := strings.Repeat("a", 40)
-	file(t, w.Root, "assets/indexes/game.json", `{"objects":{"asset":{"hash":"`+hash+`"}}}`)
-	file(t, w.Root, "versions/broken/broken.json", "{")
+	file(t, w.root, "assets/indexes/game.json", `{"objects":{"asset":{"hash":"`+hash+`"}}}`)
+	file(t, w.root, "versions/broken/broken.json", "{")
 	found, err := w.Discover()
 	if err != nil || len(found) != 3 || found[0].ID != "broken" || found[0].Problem == nil {
 		t.Fatalf("discovery: %v, %v", found, err)
 	}
-	v, err := w.Resolve("child")
-	if err != nil || v.JavaMajor() != 21 {
+	v, err := w.resolveVersion("child")
+	if err != nil || v.javaMajor() != 21 {
 		t.Fatalf("resolve: %+v, %v", v, err)
 	}
-	settings, err := w.Settings()
+	settings, err := w.readSettings()
 	if err != nil {
 		t.Fatal(err)
 	}
 	settings.Launch.DataMode = "isolated"
-	p, err := w.Plan(v, settings, javaruntime.Runtime{Arch: runtime.GOARCH})
+	p, err := w.buildPlan(v, settings, javaruntime.Runtime{Arch: runtime.GOARCH})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), hash) || len(p.Missing) != 1 {
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), hash) || len(p.missing) != 1 {
 		t.Fatalf("missing asset check: %v", err)
 	}
-	args, err := p.args(Session{Player: "Steve"}, "", "")
+	args, err := p.args(gamesession.Session{Player: "Steve"}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	expected := strings.Join([]string{
 		"-cp",
-		filepath.Join(w.Root, "libraries", "test", "lib", "2", "lib-2.jar") +
-			string(os.PathListSeparator) + filepath.Join(w.Root, "versions", "parent", "parent.jar"),
-		"loader.Main", "--username", "Steve", "--gameDir", filepath.Join(w.Root, "versions", "child"), "--loader",
+		filepath.Join(w.root, "libraries", "test", "lib", "2", "lib-2.jar") +
+			string(os.PathListSeparator) + filepath.Join(w.root, "versions", "parent", "parent.jar"),
+		"loader.Main", "--username", "Steve", "--gameDir", filepath.Join(w.root, "versions", "child"), "--loader",
 	}, "\n")
 	if got := strings.Join(args, "\n"); got != expected {
 		t.Fatalf("arguments:\n%s\nwant:\n%s", got, expected)
@@ -72,12 +73,12 @@ func TestResolveAndPlanInheritedVersion(t *testing.T) {
 
 func TestResolveBrokenInheritance(t *testing.T) {
 	w := NewWorkspace(t.TempDir())
-	file(t, w.Root, "versions/child/child.json", `{"id":"child","inheritsFrom":"parent"}`)
-	if _, err := w.Resolve("child"); !errors.Is(err, os.ErrNotExist) {
+	file(t, w.root, "versions/child/child.json", `{"id":"child","inheritsFrom":"parent"}`)
+	if _, err := w.resolveVersion("child"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing parent: %v", err)
 	}
-	file(t, w.Root, "versions/parent/parent.json", `{"id":"parent","inheritsFrom":"child"}`)
-	if _, err := w.Resolve("child"); err == nil || !strings.Contains(err.Error(), "circular") {
+	file(t, w.root, "versions/parent/parent.json", `{"id":"parent","inheritsFrom":"child"}`)
+	if _, err := w.resolveVersion("child"); err == nil || !strings.Contains(err.Error(), "circular") {
 		t.Fatalf("circular inheritance: %v", err)
 	}
 }
@@ -89,11 +90,26 @@ func TestLockCoversGameDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lock.Close() })
+	configDir := t.TempDir()
+	t.Setenv("AppData", configDir)
+	t.Setenv("HOME", configDir)
+	t.Setenv("XDG_CONFIG_HOME", configDir)
+	store, err := accounts.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := accounts.Offline("Alex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), account, ""); err != nil {
+		t.Fatal(err)
+	}
 	p := Plan{GameDir: gameDir}
-	err := p.Run(t.Context(), false, func(context.Context) (Session, error) {
-		t.Error("credentials were requested for a locked directory")
-		return Session{}, nil
-	}, io.Discard, io.Discard)
+	err = p.Run(t.Context(), "", io.Discard, io.Discard, func(string) error {
+		t.Error("game should not start in a locked directory")
+		return nil
+	})
 	if err == nil || !strings.Contains(err.Error(), "another Minecraft launch") {
 		t.Fatalf("expected lock conflict, got %v", err)
 	}
@@ -101,7 +117,7 @@ func TestLockCoversGameDirectory(t *testing.T) {
 
 func TestNativeExtractionAndLegacyAssets(t *testing.T) {
 	w := NewWorkspace(t.TempDir())
-	file(t, w.Root, "assets/objects/sample", "asset")
+	file(t, w.root, "assets/objects/sample", "asset")
 	natives := t.TempDir()
 	for _, name := range []string{"META-INF/maven/file", "library.bin", "../outside.bin"} {
 		var buffer bytes.Buffer
@@ -116,10 +132,10 @@ func TestNativeExtractionAndLegacyAssets(t *testing.T) {
 		if err := writer.Close(); err != nil {
 			t.Fatal(err)
 		}
-		file(t, w.Root, "libraries/fixture.jar", buffer.String())
+		file(t, w.root, "libraries/fixture.jar", buffer.String())
 		p := Plan{
 			workspace: w, natives: []nativeArchive{{Path: "libraries/fixture.jar"}},
-			assets: []assetCopy{{Name: "textures/test.png", Source: "assets/objects/sample", Dest: filepath.Join(w.Root, "resources")}},
+			assets: []assetCopy{{Name: "textures/test.png", Source: "assets/objects/sample", Dest: filepath.Join(w.root, "resources")}},
 		}
 		err = p.prepareFiles(t.Context(), natives)
 		if name == "../outside.bin" {
@@ -136,7 +152,7 @@ func TestNativeExtractionAndLegacyAssets(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(natives, "META-INF")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("metadata should be skipped, stat error: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(w.Root, "resources", "textures", "test.png")); err != nil || string(data) != "asset" {
+	if data, err := os.ReadFile(filepath.Join(w.root, "resources", "textures", "test.png")); err != nil || string(data) != "asset" {
 		t.Fatalf("legacy asset copy: %q, %v", data, err)
 	}
 }

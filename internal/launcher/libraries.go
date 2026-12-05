@@ -2,12 +2,12 @@ package launcher
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
-
-	"github.com/zeithrold/block/internal/javaruntime"
 )
 
 type library struct {
@@ -23,69 +23,67 @@ type library struct {
 	}
 }
 
-type rule struct {
-	Action string
-	OS     struct {
-		Name    string
-		Arch    string
-		Version string
-	}
-	Features map[string]bool
+type nativeArchive struct {
+	Path    string
+	Exclude []string
 }
 
-type platform struct {
-	name, arch, version string
-	bits                string
-}
-
-func host(java javaruntime.Runtime) platform {
-	name := runtime.GOOS
-	if name == "darwin" {
-		name = "osx"
-	}
-	bits := "64"
-	if java.Arch == "386" || java.Arch == "arm" {
-		bits = "32"
-	}
-	return platform{name: name, arch: java.JavaArch, version: java.OSVersion, bits: bits}
-}
-
-func allowed(rules []rule, host platform) (bool, error) {
-	allow := len(rules) == 0
-	for _, rule := range rules {
-		if rule.Action != "allow" && rule.Action != "disallow" {
-			return false, fmt.Errorf("unknown rule action %q", rule.Action)
-		}
-		arch, err := matches(rule.OS.Arch, host.arch)
+func (p *Plan) libraries(root *os.Root, libraries []library, platform platform, client string) (string, error) {
+	var paths []string
+	seen := make(map[string]bool)
+	selected := make(map[string]bool)
+	for _, lib := range libraries {
+		ok, err := allowed(lib.Rules, platform)
 		if err != nil {
-			return false, err
+			return "", fmt.Errorf("library %s: %w", lib.Name, err)
 		}
-		version, err := matches(rule.OS.Version, host.version)
+		key := libraryKey(lib.Name)
+		if !ok || selected[key] {
+			continue
+		}
+		selected[key] = true
+		if lib.Downloads.Artifact != nil || len(lib.Natives) == 0 || lib.Downloads.Classifiers == nil {
+			entry := download{}
+			if lib.Downloads.Artifact != nil {
+				entry = *lib.Downloads.Artifact
+			}
+			relative, err := p.libraryPath(root, lib.Name, "", entry)
+			if err != nil {
+				return "", err
+			}
+			if !seen[relative] {
+				paths = append(paths, filepath.Join(p.workspace.root, relative))
+				seen[relative] = true
+			}
+		}
+		if native := lib.Natives[platform.name]; native != "" {
+			native = strings.ReplaceAll(native, "${arch}", platform.bits)
+			entry := lib.Downloads.Classifiers[native]
+			relative, err := p.libraryPath(root, lib.Name, native, entry)
+			if err != nil {
+				return "", err
+			}
+			p.natives = append(p.natives, nativeArchive{Path: relative, Exclude: lib.Extract.Exclude})
+		}
+	}
+	paths = append(paths, filepath.Join(p.workspace.root, client))
+	return strings.Join(paths, string(os.PathListSeparator)), nil
+}
+
+func (p *Plan) libraryPath(root *os.Root, name, classifier string, entry download) (string, error) {
+	relative := entry.Path
+	if relative == "" {
+		var err error
+		relative, err = mavenPath(name, classifier)
 		if err != nil {
-			return false, err
-		}
-		if (rule.OS.Name == "" || rule.OS.Name == host.name) && arch && version && featuresMatch(rule.Features) {
-			allow = rule.Action == "allow"
+			return "", err
 		}
 	}
-	return allow, nil
-}
-
-func matches(pattern, value string) (bool, error) {
-	if pattern == "" {
-		return true, nil
+	if !fs.ValidPath(relative) || relative == "." || strings.ContainsAny(relative, "\\:") {
+		return "", fmt.Errorf("invalid path %q for library %s", relative, name)
 	}
-	return regexp.MatchString(pattern, value)
-}
-
-func featuresMatch(features map[string]bool) bool {
-	for _, enabled := range features {
-		// Block currently starts a standard full game without optional launcher features.
-		if enabled {
-			return false
-		}
-	}
-	return true
+	relative = filepath.Join("libraries", filepath.FromSlash(relative))
+	return relative, p.needFile(root, relative)
 }
 
 func libraryKey(name string) string {

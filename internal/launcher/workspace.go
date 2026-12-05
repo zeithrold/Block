@@ -9,10 +9,10 @@ import (
 )
 
 type Workspace struct {
-	Root string
+	root string
 }
 
-type Settings struct {
+type settings struct {
 	SchemaVersion int `toml:"schema_version"`
 	Launch        struct {
 		DataMode string `toml:"data_mode"`
@@ -28,34 +28,34 @@ type Settings struct {
 }
 
 func NewWorkspace(cwd string) Workspace {
-	return Workspace{Root: filepath.Join(cwd, ".minecraft")}
+	return Workspace{root: filepath.Join(cwd, ".minecraft")}
 }
 
-func (w Workspace) Settings() (Settings, error) {
-	path := filepath.Join(filepath.Dir(w.Root), "block.toml")
-	settings := Settings{SchemaVersion: 1}
-	settings.Launch.DataMode = "shared"
-	if err := config.ReadTOML(path, &settings); err != nil {
-		return Settings{}, err
+func (w Workspace) readSettings() (settings, error) {
+	path := filepath.Join(filepath.Dir(w.root), "block.toml")
+	data := settings{SchemaVersion: 1}
+	data.Launch.DataMode = "shared"
+	if err := config.ReadTOML(path, &data); err != nil {
+		return settings{}, err
 	}
-	if settings.SchemaVersion != 1 {
-		return Settings{}, fmt.Errorf("%s: unsupported schema_version %d", path, settings.SchemaVersion)
+	if data.SchemaVersion != 1 {
+		return settings{}, fmt.Errorf("%s: unsupported schema_version %d", path, data.SchemaVersion)
 	}
-	if mode := settings.Launch.DataMode; mode != "shared" && mode != "isolated" {
-		return Settings{}, fmt.Errorf("%s: launch.data_mode must be shared or isolated", path)
+	if mode := data.Launch.DataMode; mode != "shared" && mode != "isolated" {
+		return settings{}, fmt.Errorf("%s: launch.data_mode must be shared or isolated", path)
 	}
-	if settings.Java.MaxHeapMiB != nil && *settings.Java.MaxHeapMiB <= 0 {
-		return Settings{}, fmt.Errorf("%s: java.max_heap_mib must be positive", path)
+	if data.Java.MaxHeapMiB != nil && *data.Java.MaxHeapMiB <= 0 {
+		return settings{}, fmt.Errorf("%s: java.max_heap_mib must be positive", path)
 	}
-	if strings.ContainsRune(settings.Authlib.Injector, '=') {
-		return Settings{}, fmt.Errorf("%s: authlib.injector cannot contain '='", path)
+	if strings.ContainsRune(data.Authlib.Injector, '=') {
+		return settings{}, fmt.Errorf("%s: authlib.injector cannot contain '='", path)
 	}
-	return settings, nil
+	return data, nil
 }
 
 func (w Workspace) gameDir(id, mode string) string {
 	if mode == "isolated" {
-		return filepath.Join(w.Root, "versions", id)
+		return filepath.Join(w.root, "versions", id)
 	}
-	return w.Root
+	return w.root
 }

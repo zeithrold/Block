@@ -13,17 +13,17 @@ import (
 	"unicode"
 )
 
-type Version struct {
-	ID  string
-	m   manifest
-	jar string
+type version struct {
+	id          string
+	manifest    manifest
+	clientJarID string
 }
 
-func (v Version) JavaMajor() int {
-	if v.m.JavaVersion.Major != 0 {
-		return v.m.JavaVersion.Major
+func (v version) javaMajor() int {
+	if v.manifest.JavaVersion.Major != 0 {
+		return v.manifest.JavaVersion.Major
 	}
-	if v.m.LegacyArgs != "" {
+	if v.manifest.LegacyArgs != "" {
 		return 8
 	}
 	return 0
@@ -68,59 +68,18 @@ type manifest struct {
 	Libraries []library `json:"libraries"`
 }
 
-type arguments struct {
-	JVM  []argument `json:"jvm"`
-	Game []argument `json:"game"`
-}
-
-type argument struct {
-	Rules  []rule
-	Values []string
-}
-
-func (a *argument) UnmarshalJSON(data []byte) error {
-	if len(data) > 0 && data[0] == '"' {
-		var value string
-		if err := json.Unmarshal(data, &value); err != nil {
-			return err
-		}
-		a.Values = []string{value}
-		return nil
-	}
-	var entry struct {
-		Rules []rule          `json:"rules"`
-		Value json.RawMessage `json:"value"`
-	}
-	if err := json.Unmarshal(data, &entry); err != nil {
-		return err
-	}
-	if len(entry.Value) == 0 {
-		return errors.New("conditional argument is missing its value")
-	}
-	a.Rules = entry.Rules
-	if entry.Value[0] == '"' {
-		var value string
-		if err := json.Unmarshal(entry.Value, &value); err != nil {
-			return err
-		}
-		a.Values = []string{value}
-		return nil
-	}
-	return json.Unmarshal(entry.Value, &a.Values)
-}
-
 func validID(id string) bool {
 	return filepath.IsLocal(id) && !strings.ContainsAny(id, `/\:*?"<>|`) &&
 		strings.IndexFunc(id, unicode.IsControl) < 0 && !strings.HasSuffix(id, ".") && !strings.HasSuffix(id, " ")
 }
 
 func (w Workspace) Discover() ([]Candidate, error) {
-	root, err := os.OpenRoot(w.Root)
+	root, err := os.OpenRoot(w.root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", w.Root, err)
+		return nil, fmt.Errorf("open %s: %w", w.root, err)
 	}
 	defer func() { _ = root.Close() }()
 	dirs, err := fs.ReadDir(root.FS(), "versions")
@@ -145,47 +104,47 @@ func (w Workspace) Discover() ([]Candidate, error) {
 	return candidates, nil
 }
 
-func (w Workspace) Resolve(id string) (Version, error) {
-	root, err := os.OpenRoot(w.Root)
+func (w Workspace) resolveVersion(id string) (version, error) {
+	root, err := os.OpenRoot(w.root)
 	if err != nil {
-		return Version{}, fmt.Errorf("open %s: %w", w.Root, err)
+		return version{}, fmt.Errorf("open %s: %w", w.root, err)
 	}
 	defer func() { _ = root.Close() }()
 	var chain []manifest
 	seen := make(map[string]bool)
 	for next := id; next != ""; {
 		if seen[next] {
-			return Version{}, fmt.Errorf("version %q has a circular inheritsFrom reference to %q", id, next)
+			return version{}, fmt.Errorf("version %q has a circular inheritsFrom reference to %q", id, next)
 		}
 		seen[next] = true
 		m, err := readManifest(root, next)
 		if err != nil {
-			return Version{}, fmt.Errorf("resolve version %q: %w", id, err)
+			return version{}, fmt.Errorf("resolve version %q: %w", id, err)
 		}
 		chain = append(chain, m)
 		next = m.InheritsFrom
 	}
 	if len(chain) == 0 {
-		return Version{}, errors.New("provide a Minecraft version ID")
+		return version{}, errors.New("provide a Minecraft version ID")
 	}
 
-	v := Version{ID: id, jar: chain[len(chain)-1].ID}
+	v := version{id: id, clientJarID: chain[len(chain)-1].ID}
 	for i := len(chain) - 1; i >= 0; i-- {
 		m := chain[i]
 		switch {
 		case m.Jar != "":
-			v.jar = m.Jar
+			v.clientJarID = m.Jar
 		case m.Downloads.Client != nil:
-			v.jar = m.ID
+			v.clientJarID = m.ID
 		default:
 			if _, err := root.Stat(versionFile(m.ID, ".jar")); err == nil {
-				v.jar = m.ID
+				v.clientJarID = m.ID
 			}
 		}
-		mergeManifest(&v.m, m)
+		mergeManifest(&v.manifest, m)
 	}
-	if v.m.MainClass == "" {
-		return Version{}, fmt.Errorf("version %q has no mainClass", id)
+	if v.manifest.MainClass == "" {
+		return version{}, fmt.Errorf("version %q has no mainClass", id)
 	}
 	return v, nil
 }

@@ -3,7 +3,6 @@ package launcher
 import (
 	"archive/zip"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +13,7 @@ import (
 )
 
 func (p Plan) prepareFiles(ctx context.Context, natives string) error {
-	root, err := os.OpenRoot(p.workspace.Root)
+	root, err := os.OpenRoot(p.workspace.root)
 	if err != nil {
 		return err
 	}
@@ -23,7 +22,7 @@ func (p Plan) prepareFiles(ctx context.Context, natives string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		dest, err := filepath.Rel(p.workspace.Root, asset.Dest)
+		dest, err := filepath.Rel(p.workspace.root, asset.Dest)
 		if err != nil {
 			return err
 		}
@@ -44,43 +43,6 @@ func (p Plan) prepareFiles(ctx context.Context, natives string) error {
 		if err := extractNatives(root, nativeRoot, archive); err != nil {
 			return fmt.Errorf("extract natives from %s: %w", archive.Path, err)
 		}
-	}
-	return nil
-}
-
-func copyAsset(root *os.Root, source, target string) error {
-	info, err := root.Stat(target)
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return errors.New("asset destination must be a regular file")
-		}
-		return nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	dir := filepath.Dir(target)
-	if err := root.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	input, err := root.Open(source)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = input.Close() }()
-	temp := filepath.Join(dir, ".block-"+rand.Text())
-	output, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Remove(temp) }()
-	_, err = io.Copy(output, input)
-	if err := errors.Join(err, output.Close()); err != nil {
-		return err
-	}
-	// Link publishes the file atomically without replacing another launcher's copy.
-	if err := root.Link(temp, target); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
 	}
 	return nil
 }

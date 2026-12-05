@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -108,7 +108,7 @@ func TestLauncherCommands(t *testing.T) {
 func runLauncher(t *testing.T, args ...string) string {
 	t.Helper()
 	var out bytes.Buffer
-	cmd := newRootCommand()
+	cmd := NewRootCommand()
 	cmd.SetArgs(args)
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)

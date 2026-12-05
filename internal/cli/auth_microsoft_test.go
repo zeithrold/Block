@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"testing"
@@ -23,7 +23,7 @@ func TestMicrosoftSignInReportForMissingClientID(t *testing.T) {
 	clientID := buildconfig.MicrosoftClientID
 	buildconfig.MicrosoftClientID = ""
 	t.Cleanup(func() { buildconfig.MicrosoftClientID = clientID })
-	cmd := newRootCommand()
+	cmd := NewRootCommand()
 	cmd.SetArgs([]string{"auth", "add", "microsoft"})
 	err := cmd.ExecuteContext(t.Context())
 	want := "This build has no Microsoft Client ID.\n" +
