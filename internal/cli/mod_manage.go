@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/launcher"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func newToggleModCommand(enabled bool) *cobra.Command {
@@ -17,10 +17,11 @@ func newToggleModCommand(enabled bool) *cobra.Command {
 		Use: action + " <mod-id-or-file>", Short: action + " a local mod JAR",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			workspace, err := currentWorkspace()
+			workspace, err := currentEngine()
 			if err != nil {
 				return err
 			}
+			defer workspace.Close()
 			result, err := workspace.SetModEnabled(cmd.Context(), game, args[0], enabled)
 			if err != nil {
 				return err
@@ -41,10 +42,11 @@ func newInstallModCommand() *cobra.Command {
 		Use: "install <jar>", Short: "Install a mod from a local JAR",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			workspace, err := currentWorkspace()
+			workspace, err := currentEngine()
 			if err != nil {
 				return err
 			}
+			defer workspace.Close()
 			result, err := workspace.InstallMod(cmd.Context(), game, args[0])
 			if err != nil {
 				return err
@@ -56,7 +58,7 @@ func newInstallModCommand() *cobra.Command {
 	return cmd
 }
 
-func printModChange(cmd *cobra.Command, message string, result launcher.ModChange) error {
+func printModChange(cmd *cobra.Command, message string, result engine.ModChange) error {
 	scope := ""
 	if result.Shared {
 		scope = " (shared directory)"

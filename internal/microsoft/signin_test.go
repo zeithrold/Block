@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,12 +19,6 @@ import (
 const testClientID = "00112233-4455-6677-8899-aabbccddeeff"
 
 func TestBrowserCallbackVerifiesStateAndPKCE(t *testing.T) {
-	t.Run("automatic browser", func(t *testing.T) { testBrowserCallback(t, false) })
-	t.Run("manual after launch failure", func(t *testing.T) { testBrowserCallback(t, true) })
-}
-
-func testBrowserCallback(t *testing.T, launchFails bool) {
-	t.Helper()
 	client, err := New(testClientID)
 	if err != nil {
 		t.Fatal(err)
@@ -51,12 +44,10 @@ func testBrowserCallback(t *testing.T, launchFails bool) {
 	}))
 	defer tokenServer.Close()
 	client.oauth.Endpoint.TokenURL = tokenServer.URL
-	var output strings.Builder
-	client.openBrowser = func(address string) error {
-		if !strings.Contains(output.String(), address) {
-			t.Error("authorization URL should be available before opening a browser")
-		}
-		uri, err := url.Parse(address)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	token, err := client.Acquire(ctx, false, func(ctx context.Context, authorization Authorization) error {
+		uri, err := url.Parse(authorization.URL)
 		if err != nil {
 			return err
 		}
@@ -71,7 +62,7 @@ func testBrowserCallback(t *testing.T, launchFails bool) {
 			state  string
 			status int
 		}{{"wrong-state", 400}, {q.Get("state"), 200}} {
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, callback+url.QueryEscape(request.state), nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, callback+url.QueryEscape(request.state), nil)
 			if err != nil {
 				return err
 			}
@@ -84,22 +75,13 @@ func testBrowserCallback(t *testing.T, launchFails bool) {
 				return fmt.Errorf("callback returned HTTP %d, expected %d", resp.StatusCode, request.status)
 			}
 		}
-		if launchFails {
-			return errors.New("synthetic browser failure")
-		}
 		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	token, err := client.Acquire(ctx, &output, false)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if token.RefreshToken != "synthetic-refresh" {
 		t.Fatal("authorization did not return the fixture token")
-	}
-	if strings.Contains(output.String(), "Open the link above manually.") != launchFails {
-		t.Fatal("manual browser instructions did not match the launch result")
 	}
 }
 

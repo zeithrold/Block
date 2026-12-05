@@ -10,13 +10,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/launcher"
+	"github.com/zeithrold/block/internal/engine"
 )
 
-func newContentEditCommand(kind launcher.ContentKind) *cobra.Command {
+func newContentEditCommand(kind engine.ContentKind) *cobra.Command {
 	var game string
 	label := "mods"
-	if kind == launcher.ResourcePacks {
+	if kind == engine.ResourcePacks {
 		label = "resource packs"
 	}
 	cmd := &cobra.Command{
@@ -25,10 +25,11 @@ func newContentEditCommand(kind launcher.ContentKind) *cobra.Command {
 			if !interactive(cmd) {
 				return fmt.Errorf("editing %s requires an interactive terminal", label)
 			}
-			workspace, err := currentWorkspace()
+			workspace, err := currentEngine()
 			if err != nil {
 				return err
 			}
+			defer workspace.Close()
 			list, err := workspace.ListContent(game, kind)
 			if err != nil {
 				return err
@@ -50,7 +51,7 @@ func newContentEditCommand(kind launcher.ContentKind) *cobra.Command {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No changes saved.")
 				return err
 			}
-			if kind == launcher.ResourcePacks {
+			if kind == engine.ResourcePacks {
 				err = workspace.ApplyResourcePackOrder(cmd.Context(), game, list.GameDir, model.initialOrder, result.resourceOrder())
 			} else {
 				err = workspace.ApplyModEdits(cmd.Context(), game, list.GameDir, result.modEdits())
@@ -85,8 +86,8 @@ type contentEditor struct {
 	review, saved  bool
 }
 
-func newContentEditor(kind launcher.ContentKind, list launcher.ContentList) *contentEditor {
-	m := &contentEditor{scope: list.GameDir, resourcePacks: kind == launcher.ResourcePacks, width: 80, height: 24, search: textinput.New()}
+func newContentEditor(kind engine.ContentKind, list engine.ContentList) *contentEditor {
+	m := &contentEditor{scope: list.GameDir, resourcePacks: kind == engine.ResourcePacks, width: 80, height: 24, search: textinput.New()}
 	m.search.Prompt = "/ "
 	m.search.CharLimit = 200
 	if list.Shared {
@@ -278,11 +279,11 @@ func (m *contentEditor) resourceOrder() []string {
 	return order
 }
 
-func (m *contentEditor) modEdits() []launcher.ModEdit {
-	var edits []launcher.ModEdit
+func (m *contentEditor) modEdits() []engine.ModEdit {
+	var edits []engine.ModEdit
 	for _, item := range m.items {
 		if item.initial != item.enabled {
-			edits = append(edits, launcher.ModEdit{File: item.file, Enabled: item.enabled})
+			edits = append(edits, engine.ModEdit{File: item.file, Enabled: item.enabled})
 		}
 	}
 	return edits

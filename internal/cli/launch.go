@@ -30,11 +30,10 @@ func newLaunchCommand() *cobra.Command {
 
 func launchVersion(cmd *cobra.Command, id string, options launchOptions) error {
 	ctx := cmd.Context()
-	directory, err := currentDirectory()
+	launcher, err := currentEngine()
 	if err != nil {
 		return err
 	}
-	launcher := engine.New(directory)
 	defer launcher.Close()
 	request := engine.LaunchRequest{Version: id, Java: options.java, Account: options.account}
 	if options.dryRun {

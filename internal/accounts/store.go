@@ -46,6 +46,12 @@ func (s Store) Read() (State, error) {
 }
 
 func (s Store) Add(ctx context.Context, account Account, secret string) error {
+	return s.AddWithCommit(ctx, account, secret, func(write func() error) error { return write() })
+}
+
+// AddWithCommit stages the account while holding its lock before publishing the
+// credential and account record through commit.
+func (s Store) AddWithCommit(ctx context.Context, account Account, secret string, commit func(func() error) error) error {
 	if account.Provider == "offline" && secret != "" {
 		return errors.New("offline accounts do not accept credentials")
 	}
@@ -67,10 +73,12 @@ func (s Store) Add(ctx context.Context, account Account, secret string) error {
 		if state.DefaultID == "" {
 			state.DefaultID = account.ID
 		}
-		if secret == "" {
-			return s.write(state)
-		}
-		return s.updateCredential(state, account, secret)
+		return commit(func() error {
+			if secret == "" {
+				return s.write(state)
+			}
+			return s.updateCredential(state, account, secret)
+		})
 	})
 }
 

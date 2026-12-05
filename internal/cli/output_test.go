@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zeithrold/block/internal/accounts"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func TestAccountTableSeparatesProviderFromPlayer(t *testing.T) {
@@ -12,8 +12,8 @@ func TestAccountTableSeparatesProviderFromPlayer(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "")
 	const accountID = "authlib:test-provider:test-account"
 	var out strings.Builder
-	state := accounts.State{
-		Accounts:  []accounts.Account{{ID: accountID, Name: "Steve", Provider: "authlib", Server: "https://skin.example.net/yggdrasil/"}},
+	state := engine.AccountList{
+		Accounts:  []engine.Account{{ID: accountID, Name: "Steve", Provider: "authlib", Server: "https://skin.example.net/yggdrasil/"}},
 		DefaultID: accountID,
 	}
 	if err := printAccountTable(&out, state); err != nil {

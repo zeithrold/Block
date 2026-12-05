@@ -6,7 +6,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/launcher"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func newResourcePackCommand(action string) *cobra.Command {
@@ -21,11 +21,12 @@ func newResourcePackCommand(action string) *cobra.Command {
 		Use: action + " <pack>", Short: help[action],
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			workspace, err := currentWorkspace()
+			workspace, err := currentEngine()
 			if err != nil {
 				return err
 			}
-			change := launcher.ResourcePackChange{Action: action, Pack: args[0]}
+			defer workspace.Close()
+			change := engine.ResourcePackChange{Action: action, Pack: args[0]}
 			switch {
 			case before != "":
 				change.Position, change.Reference = "before", before
@@ -66,11 +67,12 @@ func newShaderPackCommand(action string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: action, Short: help[action], Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			workspace, err := currentWorkspace()
+			workspace, err := currentEngine()
 			if err != nil {
 				return err
 			}
-			change := launcher.ShaderPackChange{Action: action, Renderer: renderer}
+			defer workspace.Close()
+			change := engine.ShaderPackChange{Action: action, Renderer: renderer}
 			if action == "select" {
 				if len(args) > 0 {
 					change.Pack = args[0]
@@ -109,11 +111,11 @@ func newShaderPackCommand(action string) *cobra.Command {
 	return cmd
 }
 
-func pickShaderPack(cmd *cobra.Command, workspace launcher.Workspace, game string) (string, error) {
+func pickShaderPack(cmd *cobra.Command, workspace *engine.Engine, game string) (string, error) {
 	if !interactive(cmd) {
 		return "", errors.New("specify a shader pack name or run select in an interactive terminal")
 	}
-	list, err := workspace.ListContent(game, launcher.ShaderPacks)
+	list, err := workspace.ListContent(game, engine.ShaderPacks)
 	if err != nil {
 		return "", err
 	}
@@ -140,7 +142,7 @@ func pickShaderPack(cmd *cobra.Command, workspace launcher.Workspace, game strin
 	return picked, nil
 }
 
-func packChangeDirectory(result launcher.PackChange) string {
+func packChangeDirectory(result engine.PackChange) string {
 	directory := terminalCell(result.Directory)
 	if result.Shared {
 		directory += " (shared directory)"

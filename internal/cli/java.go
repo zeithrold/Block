@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/javaruntime"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func newJavaCommand() *cobra.Command {
@@ -14,11 +14,9 @@ func newJavaCommand() *cobra.Command {
 			Use: "add <name> <executable>", Short: "Register an installed Java runtime",
 			Args: cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				registry, err := javaruntime.Open()
-				if err != nil {
-					return err
-				}
-				entry, err := registry.Add(cmd.Context(), args[0], args[1])
+				launcher := engine.New("")
+				defer launcher.Close()
+				entry, err := launcher.AddJava(cmd.Context(), args[0], args[1])
 				if err != nil {
 					return err
 				}
@@ -34,11 +32,9 @@ func newJavaCommand() *cobra.Command {
 			Use: "use <name>", Short: "Set the default runtime for its Java major version",
 			Args: cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				registry, err := javaruntime.Open()
-				if err != nil {
-					return err
-				}
-				entry, err := registry.Use(cmd.Context(), args[0])
+				launcher := engine.New("")
+				defer launcher.Close()
+				entry, err := launcher.UseJava(cmd.Context(), args[0])
 				if err != nil {
 					return err
 				}
@@ -49,11 +45,9 @@ func newJavaCommand() *cobra.Command {
 			Use: "remove <name>", Short: "Remove a Java runtime from the registry",
 			Args: cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				registry, err := javaruntime.Open()
-				if err != nil {
-					return err
-				}
-				if err := registry.Remove(cmd.Context(), args[0]); err != nil {
+				launcher := engine.New("")
+				defer launcher.Close()
+				if err := launcher.RemoveJava(cmd.Context(), args[0]); err != nil {
 					return err
 				}
 				return printSuccess(cmd.ErrOrStderr(), fmt.Sprintf("Removed Java runtime %s from the registry.", args[0]))
@@ -64,11 +58,9 @@ func newJavaCommand() *cobra.Command {
 }
 
 func listJava(cmd *cobra.Command, _ []string) error {
-	registry, err := javaruntime.Open()
-	if err != nil {
-		return err
-	}
-	entries, err := registry.List(cmd.Context())
+	launcher := engine.New("")
+	defer launcher.Close()
+	entries, err := launcher.ListJava(cmd.Context())
 	if err != nil {
 		return err
 	}

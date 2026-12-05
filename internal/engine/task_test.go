@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 func startTask(t *testing.T, s *scheduler, ctx context.Context, work func(taskRun) error) TaskHandle {
@@ -17,6 +18,30 @@ func startTask(t *testing.T, s *scheduler, ctx context.Context, work func(taskRu
 		t.Fatal(err)
 	}
 	return h
+}
+
+func TestExpiredInputRequestStopsAcceptingReplies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s scheduler
+		defer s.close()
+		root := startTask(t, &s, t.Context(), func(r taskRun) error {
+			ctx, cancel := context.WithTimeout(r.ctx, time.Second)
+			defer cancel()
+			_, err := r.awaitInputUntil(ctx, "authorization")
+			return err
+		})
+		synctest.Wait()
+		id := root.Snapshot().InputID
+		if id == 0 || root.Snapshot().State != TaskWaitingForInput {
+			t.Fatal("the task did not publish its authorization request")
+		}
+		if err := root.Wait(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected the authorization deadline, got %v", err)
+		}
+		if root.Snapshot().InputID != 0 || !errors.Is(root.submitInput(id, struct{}{}), ErrInputNotPending) {
+			t.Fatal("an expired authorization request still accepts replies")
+		}
+	})
 }
 
 func TestSharedDependencySurvivesOneCallerCancelling(t *testing.T) {

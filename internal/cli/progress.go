@@ -51,7 +51,7 @@ func (m progressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m progressModel) View() tea.View {
-	if m.finished {
+	if m.finished || m.message == "" {
 		return tea.NewView("")
 	}
 	return tea.NewView(m.spinner.View() + " " + m.message + "\n")

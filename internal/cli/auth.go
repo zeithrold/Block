@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/zeithrold/block/internal/accounts"
-	"github.com/zeithrold/block/internal/buildconfig"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func newAuthCommand() *cobra.Command {
@@ -22,15 +20,10 @@ func newAuthCommand() *cobra.Command {
 	add.AddCommand(newMicrosoftCommand(), newAuthlibCommand(), &cobra.Command{
 		Use: "offline <name>", Short: "Add a local offline player", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			account, err := accounts.Offline(args[0])
+			launcher := engine.New("")
+			defer launcher.Close()
+			account, err := launcher.AddOfflineAccount(cmd.Context(), args[0])
 			if err != nil {
-				return err
-			}
-			store, err := accounts.Open()
-			if err != nil {
-				return err
-			}
-			if err := store.Add(cmd.Context(), account, ""); err != nil {
 				return err
 			}
 			return printSuccess(cmd.ErrOrStderr(), fmt.Sprintf("Added offline account %s.", account.Name))
@@ -49,27 +42,13 @@ func newAuthQuery(name string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: name, Short: short, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			store, err := accounts.Open()
-			if err != nil {
-				return err
-			}
-			state, err := store.Read()
-			if err != nil {
-				return err
-			}
+			launcher := engine.New("")
+			defer launcher.Close()
 			out := cmd.OutOrStdout()
 			if name == "status" {
-				status := struct {
-					Account *accounts.Account `json:"account"`
-					State   string            `json:"credentials"`
-				}{State: "no_default_account"}
-				if state.DefaultID != "" {
-					account, err := state.Lookup(state.DefaultID)
-					if err != nil {
-						return err
-					}
-					status.Account = &account
-					status.State = store.CredentialState(account, strings.ToLower(strings.TrimSpace(buildconfig.MicrosoftClientID)))
+				status, err := launcher.DefaultAccountStatus()
+				if err != nil {
+					return err
 				}
 				if asJSON {
 					return json.NewEncoder(out).Encode(status)
@@ -83,7 +62,11 @@ func newAuthQuery(name string) *cobra.Command {
 						{accountLabel(*status.Account), providerLabel(status.Account.Provider), credentialLabel(status.State)},
 					})
 				}
-				_, err := fmt.Fprintf(out, "%s (%s): %s\n", accountLabel(*status.Account), status.Account.ID, status.State)
+				_, err = fmt.Fprintf(out, "%s (%s): %s\n", accountLabel(*status.Account), status.Account.ID, status.State)
+				return err
+			}
+			state, err := launcher.ListAccounts()
+			if err != nil {
 				return err
 			}
 			if asJSON {
@@ -112,7 +95,7 @@ func newAuthQuery(name string) *cobra.Command {
 	return cmd
 }
 
-func printAccountTable(out io.Writer, state accounts.State) error {
+func printAccountTable(out io.Writer, state engine.AccountList) error {
 	rows := make([][]string, 0, len(state.Accounts))
 	for _, account := range state.Accounts {
 		provider := account.Server
@@ -132,10 +115,8 @@ func newAuthUse() *cobra.Command {
 	return &cobra.Command{
 		Use: "use [account]", Short: "Set the default account", Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, err := accounts.Open()
-			if err != nil {
-				return err
-			}
+			launcher := engine.New("")
+			defer launcher.Close()
 			var selector string
 			if len(args) == 1 {
 				selector = args[0]
@@ -143,7 +124,7 @@ func newAuthUse() *cobra.Command {
 				if !interactive(cmd) {
 					return errors.New("specify an account ID or name when running without a terminal")
 				}
-				state, err := store.Read()
+				state, err := launcher.ListAccounts()
 				if err != nil {
 					return err
 				}
@@ -160,7 +141,7 @@ func newAuthUse() *cobra.Command {
 					return err
 				}
 			}
-			account, err := store.Use(cmd.Context(), selector)
+			account, err := launcher.UseAccount(cmd.Context(), selector)
 			if err != nil {
 				return err
 			}
@@ -175,17 +156,11 @@ func newAuthRemove() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "remove <account>", Short: "Remove a saved account", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, err := accounts.Open()
-			if err != nil {
-				return err
-			}
+			launcher := engine.New("")
+			defer launcher.Close()
 			selector := args[0]
 			if !yes && interactive(cmd) {
-				state, err := store.Read()
-				if err != nil {
-					return err
-				}
-				account, err := state.Lookup(selector)
+				account, err := launcher.FindAccount(selector)
 				if err != nil {
 					return err
 				}
@@ -199,7 +174,7 @@ func newAuthRemove() *cobra.Command {
 				}
 				selector = account.ID
 			}
-			account, err := store.Remove(cmd.Context(), selector)
+			account, err := launcher.RemoveAccount(cmd.Context(), selector)
 			if err != nil {
 				return err
 			}
@@ -217,7 +192,7 @@ func interactive(cmd *cobra.Command) bool {
 	return inOK && outOK && term.IsTerminal(in.Fd()) && term.IsTerminal(out.Fd())
 }
 
-func accountLabel(account accounts.Account) string {
+func accountLabel(account engine.Account) string {
 	if account.Server != "" {
 		return fmt.Sprintf("%s @ %s", account.Name, account.Server)
 	}

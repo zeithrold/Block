@@ -9,8 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/buildconfig"
-	"github.com/zeithrold/block/internal/curseforge"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func newCurseForgeCommand() *cobra.Command {
@@ -20,14 +19,9 @@ func newCurseForgeCommand() *cobra.Command {
 	search := &cobra.Command{
 		Use: "search <query>", Short: "Search CurseForge projects", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(args[0]) == "" || limit < 1 || limit > 50 {
-				return errors.New("provide a nonempty query and a limit between 1 and 50")
-			}
-			client, err := curseforge.New(buildconfig.CurseForgeAPIKey)
-			if err != nil {
-				return err
-			}
-			projects, err := client.Search(cmd.Context(), args[0], limit)
+			launcher := engine.New("")
+			defer launcher.Close()
+			projects, err := launcher.SearchCurseForge(cmd.Context(), args[0], limit)
 			if err != nil {
 				return err
 			}
@@ -68,16 +62,14 @@ func newCurseForgeCommand() *cobra.Command {
 			if projectErr != nil || fileErr != nil || projectID <= 0 || fileID <= 0 {
 				return errors.New("project ID and file ID must be positive integers")
 			}
-			client, err := curseforge.New(buildconfig.CurseForgeAPIKey)
-			if err != nil {
+			launcher := engine.New("")
+			defer launcher.Close()
+			if err := withTaskProgress(cmd, launcher, "", func(ctx context.Context) (engine.TaskHandle, error) {
+				return launcher.StartCurseForgeDownload(ctx, projectID, fileID, output)
+			}, nil); err != nil {
 				return err
 			}
-			if err := withProgress(cmd, "Downloading CurseForge file", func(ctx context.Context) error {
-				return client.Download(ctx, projectID, fileID, output)
-			}); err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), output)
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), output)
 			return err
 		},
 	}

@@ -18,11 +18,10 @@ func newGameCreateCommand() *cobra.Command {
 		Use: "create", Short: "Install a named Minecraft version with an optional loader and OptiFine",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			directory, err := currentDirectory()
+			launcher, err := currentEngine()
 			if err != nil {
 				return err
 			}
-			launcher := engine.New(directory)
 			defer launcher.Close()
 			spec := request
 			if prompt || spec.Version == "" || spec.Name == "" {

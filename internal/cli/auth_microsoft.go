@@ -4,15 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pkg/browser"
 	"github.com/spf13/cobra"
 
-	"github.com/zeithrold/block/internal/accounts"
-	"github.com/zeithrold/block/internal/buildconfig"
-	"github.com/zeithrold/block/internal/microsoft"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func newMicrosoftCommand() *cobra.Command {
@@ -20,37 +20,50 @@ func newMicrosoftCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "microsoft", Short: "Authorize a Microsoft account", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := microsoft.New(strings.TrimSpace(buildconfig.MicrosoftClientID))
-			if err != nil {
-				return reportSignInFailure(err, "Use a Block build configured with a Microsoft Client ID")
-			}
-			store, err := accounts.Open()
-			if err != nil {
-				return reportSignInFailure(err, "Check that Block can access your user configuration directory")
-			}
-			if err := store.ProbeCredentials(); err != nil {
-				return reportSignInFailure(err, "Unlock or start your system credential store, then try again")
-			}
-			token, err := client.Acquire(cmd.Context(), cmd.ErrOrStderr(), deviceCode)
+			launcher := engine.New("")
+			defer launcher.Close()
+			var task engine.MicrosoftSignInTask
+			err := withTaskProgress(cmd, launcher, "", func(ctx context.Context) (engine.TaskHandle, error) {
+				var err error
+				task, err = launcher.StartMicrosoftSignIn(ctx, deviceCode)
+				return task.TaskHandle, err
+			}, func(id engine.InputRequestID) error {
+				request, ok := task.Authorization(id)
+				if !ok {
+					return engine.ErrInputNotPending
+				}
+				if err := presentAuthorization(cmd.ErrOrStderr(), request, browser.OpenURL); err != nil {
+					return err
+				}
+				return task.AcknowledgeAuthorization(id)
+			})
 			if err != nil {
 				return reportSignInFailure(err, "Start sign-in again and complete authorization in the browser")
 			}
-			var account accounts.Account
-			if err := withProgress(cmd, "Checking Minecraft account", func(ctx context.Context) error {
-				var err error
-				account, err = client.MinecraftAccount(ctx, token)
-				return err
-			}); err != nil {
-				return reportSignInFailure(err, "Start sign-in again. If it still fails, report the reason shown above")
-			}
-			if err := store.Add(cmd.Context(), account, token.RefreshToken); err != nil {
-				return reportSignInFailure(err, "Check the system credential store and your account directory, then try again")
+			account, ok := task.Result()
+			if !ok {
+				return errors.New("sign-in finished without a Microsoft account")
 			}
 			return printSuccess(cmd.ErrOrStderr(), fmt.Sprintf("Signed in as %s.", account.Name))
 		},
 	}
 	cmd.Flags().BoolVar(&deviceCode, "device-code", false, "Authorize using a URL and a device code")
 	return cmd
+}
+
+func presentAuthorization(out io.Writer, request engine.MicrosoftAuthorization, openBrowser func(string) error) error {
+	if request.UserCode != "" {
+		_, err := fmt.Fprintf(out, "Open %s and enter code %s. Press Ctrl+C to cancel.\n", request.URL, request.UserCode)
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "Complete Microsoft sign-in in the browser. Press Ctrl+C to cancel.\n  %s\n", request.URL); err != nil {
+		return err
+	}
+	if err := openBrowser(request.URL); err != nil {
+		_, err := fmt.Fprintln(out, "Could not open the browser automatically. Open the link above manually.")
+		return err
+	}
+	return nil
 }
 
 type signInReport struct {
@@ -61,16 +74,16 @@ type signInReport struct {
 
 func reportSignInFailure(err error, fallback string) error {
 	report := &signInReport{cause: err, reason: err.Error(), nextStep: fallback}
-	var failure *microsoft.SignInFailure
+	var failure *engine.MicrosoftSignInError
 	switch {
-	case errors.As(err, &failure):
-		report.reason, report.nextStep = failure.Reason, failure.NextStep
 	case errors.Is(err, context.Canceled):
 		report.reason = "Sign-in was canceled"
 		report.nextStep = "Run the command again when you are ready"
 	case errors.Is(err, context.DeadlineExceeded):
 		report.reason = "Sign-in timed out"
 		report.nextStep = "Run the command again and complete authorization before it expires"
+	case errors.As(err, &failure):
+		report.reason, report.nextStep = failure.Reason, failure.NextStep
 	}
 	return report
 }

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pkg/browser"
 	"github.com/zeithrold/block/internal/buildconfig"
 	"golang.org/x/oauth2"
 )
@@ -26,9 +25,8 @@ const (
 )
 
 type Client struct {
-	oauth       oauth2.Config
-	http        *http.Client
-	openBrowser func(string) error
+	oauth oauth2.Config
+	http  *http.Client
 }
 
 func New(clientID string) (Client, error) {
@@ -49,7 +47,6 @@ func New(clientID string) (Client, error) {
 				AuthStyle:     oauth2.AuthStyleInParams,
 			},
 		},
-		openBrowser: browser.OpenURL,
 		http: &http.Client{
 			Timeout:       30 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -70,15 +67,20 @@ func (c Client) Refresh(ctx context.Context, renewal string) (string, string, er
 	return token.AccessToken, token.RefreshToken, nil
 }
 
-func (c Client) Acquire(ctx context.Context, out io.Writer, deviceCode bool) (*oauth2.Token, error) {
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.http)
-	if deviceCode {
-		return c.device(ctx, out)
-	}
-	return c.callback(ctx, out)
+type Authorization struct {
+	URL      string
+	UserCode string
 }
 
-func (c Client) device(ctx context.Context, out io.Writer) (*oauth2.Token, error) {
+func (c Client) Acquire(ctx context.Context, deviceCode bool, notify func(context.Context, Authorization) error) (*oauth2.Token, error) {
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.http)
+	if deviceCode {
+		return c.device(ctx, notify)
+	}
+	return c.callback(ctx, notify)
+}
+
+func (c Client) device(ctx context.Context, notify func(context.Context, Authorization) error) (*oauth2.Token, error) {
 	device, err := c.oauth.DeviceAuth(ctx)
 	if err != nil {
 		return nil, oauthError(ctx, "Microsoft device-code request", err)
@@ -94,7 +96,9 @@ func (c Client) device(ctx context.Context, out io.Writer) (*oauth2.Token, error
 			return nil, errors.New("invalid device user code returned by Microsoft")
 		}
 	}
-	if _, err := fmt.Fprintf(out, "Open %s and enter code %s. Press Ctrl+C to cancel.\n", uri, device.UserCode); err != nil {
+	displayCtx, cancel := context.WithDeadline(ctx, device.Expiry)
+	defer cancel()
+	if err := notify(displayCtx, Authorization{URL: uri.String(), UserCode: device.UserCode}); err != nil {
 		return nil, err
 	}
 	token, err := c.oauth.DeviceAccessToken(ctx, device)
@@ -109,7 +113,7 @@ type callbackResult struct {
 	err  error
 }
 
-func (c Client) callback(ctx context.Context, out io.Writer) (*oauth2.Token, error) {
+func (c Client) callback(ctx context.Context, notify func(context.Context, Authorization) error) (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
@@ -159,13 +163,8 @@ func (c Client) callback(ctx context.Context, out io.Writer) (*oauth2.Token, err
 		close(serverStopped)
 	}()
 	authURL := c.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("prompt", "select_account"))
-	if _, err := fmt.Fprintf(out, "Complete Microsoft sign-in in the browser. Press Ctrl+C to cancel.\n  %s\n", authURL); err != nil {
+	if err := notify(ctx, Authorization{URL: authURL}); err != nil {
 		return nil, err
-	}
-	if err := c.openBrowser(authURL); err != nil {
-		if _, err := fmt.Fprintln(out, "Could not open the browser automatically. Open the link above manually."); err != nil {
-			return nil, err
-		}
 	}
 	select {
 	case <-ctx.Done():

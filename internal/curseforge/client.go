@@ -89,6 +89,10 @@ func (c Client) Search(ctx context.Context, query string, limit int) ([]Project,
 }
 
 func (c Client) Download(ctx context.Context, projectID, fileID int64, destination string) error {
+	return c.DownloadWithCommit(ctx, projectID, fileID, destination, func(publish func() error) error { return publish() })
+}
+
+func (c Client) DownloadWithCommit(ctx context.Context, projectID, fileID int64, destination string, commit func(func() error) error) error {
 	lookup := fmt.Sprintf("%s/mods/%d/files/%d/download-url", api, projectID, fileID)
 	var response struct{ Data string }
 	lookupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -112,14 +116,16 @@ func (c Client) Download(ctx context.Context, projectID, fileID int64, destinati
 	}
 	defer func() { _ = os.Remove(file.Name()) }()
 	_, err = io.Copy(file, resp.Body)
-	if err = errors.Join(err, file.Close()); err != nil {
+	if err = errors.Join(err, file.Close(), ctx.Err()); err != nil {
 		return fmt.Errorf("save download: %w", err)
 	}
 	// Linking the completed file leaves an existing destination intact.
-	if err := os.Link(file.Name(), destination); err != nil {
-		return fmt.Errorf("place download: %w", err)
-	}
-	return nil
+	return commit(func() error {
+		if err := os.Link(file.Name(), destination); err != nil {
+			return fmt.Errorf("place download: %w", err)
+		}
+		return nil
+	})
 }
 
 func (c Client) getJSON(ctx context.Context, endpoint, operation string, result any) error {

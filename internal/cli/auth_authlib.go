@@ -9,8 +9,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/zeithrold/block/internal/accounts"
-	"github.com/zeithrold/block/internal/authlib"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func newAuthlibCommand() *cobra.Command {
@@ -20,75 +19,65 @@ func newAuthlibCommand() *cobra.Command {
 			if !interactive(cmd) {
 				return errors.New("a terminal is required to enter Authlib credentials")
 			}
-			store, err := accounts.Open()
-			if err != nil {
-				return err
-			}
-			if err := store.ProbeCredentials(); err != nil {
-				return err
-			}
-			server, err := authlib.Discover(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			serverName := strings.TrimSpace(terminalCell(server.Name()))
-			if serverName == "" {
-				serverName = "Authlib"
-			}
-			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Signing in to %s (%s)\n", serverName, server.Root()); err != nil {
-				return err
-			}
-			var username, password string
-			login := huh.NewInput().Title("Username for " + serverName).Value(&username)
-			secret := huh.NewInput().Title("Password for " + serverName).EchoMode(huh.EchoModePassword).Value(&password)
-			if err := authlibForm(cmd, login, secret); err != nil {
-				return err
-			}
-			var pending authlib.PendingLogin
-			err = withProgress(cmd, "Verifying credentials", func(ctx context.Context) error {
+			launcher := engine.New("")
+			defer launcher.Close()
+			var task engine.AuthlibSignInTask
+			err := withTaskProgress(cmd, launcher, "", func(ctx context.Context) (engine.TaskHandle, error) {
 				var err error
-				pending, err = server.Login(ctx, strings.TrimSpace(username), password)
-				return err
-			})
+				task, err = launcher.StartAuthlibSignIn(ctx, args[0])
+				return task.TaskHandle, err
+			}, func(id engine.InputRequestID) error { return authlibInput(cmd, task, id) })
 			if err != nil {
 				return err
 			}
-			profiles := pending.Profiles()
-			id := profiles[0].ID
-			if len(profiles) > 1 {
-				nameCounts := make(map[string]int, len(profiles))
-				for _, profile := range profiles {
-					nameCounts[strings.ToLower(profile.Name)]++
-				}
-				options := make([]huh.Option[string], 0, len(profiles))
-				for _, profile := range profiles {
-					label := profile.Name
-					if nameCounts[strings.ToLower(profile.Name)] > 1 {
-						label += " (" + profile.ID + ")"
-					}
-					options = append(options, huh.NewOption(label, profile.ID))
-				}
-				field := huh.NewSelect[string]().Title("Choose your Minecraft profile").Options(options...).Value(&id)
-				if err := authlibForm(cmd, field); err != nil {
-					return err
-				}
-			}
-			var account accounts.Account
-			var credential string
-			err = withProgress(cmd, "Preparing Minecraft profile", func(ctx context.Context) error {
-				var err error
-				account, credential, err = pending.Bind(ctx, id)
-				return err
-			})
-			if err != nil {
-				return err
-			}
-			if err := store.Add(cmd.Context(), account, credential); err != nil {
-				return err
+			account, ok := task.Result()
+			if !ok {
+				return errors.New("sign-in finished without an Authlib account")
 			}
 			return printSuccess(cmd.ErrOrStderr(), fmt.Sprintf("Signed in as %s.", account.Name))
 		},
 	}
+}
+
+func authlibInput(cmd *cobra.Command, task engine.AuthlibSignInTask, id engine.InputRequestID) error {
+	if request, ok := task.CredentialsRequest(id); ok {
+		serverName := strings.TrimSpace(terminalCell(request.ServerName))
+		if serverName == "" {
+			serverName = "Authlib"
+		}
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Signing in to %s (%s)\n", serverName, request.ServerURL); err != nil {
+			return err
+		}
+		var username, password string
+		login := huh.NewInput().Title("Username for " + serverName).Value(&username)
+		secret := huh.NewInput().Title("Password for " + serverName).EchoMode(huh.EchoModePassword).Value(&password)
+		if err := authlibForm(cmd, login, secret); err != nil {
+			return err
+		}
+		return task.ProvideCredentials(id, username, password)
+	}
+	request, ok := task.ProfileRequest(id)
+	if !ok {
+		return engine.ErrInputNotPending
+	}
+	nameCounts := make(map[string]int, len(request.Profiles))
+	for _, profile := range request.Profiles {
+		nameCounts[strings.ToLower(profile.Name)]++
+	}
+	options := make([]huh.Option[string], 0, len(request.Profiles))
+	for _, profile := range request.Profiles {
+		label := terminalCell(profile.Name)
+		if nameCounts[strings.ToLower(profile.Name)] > 1 {
+			label += " (" + profile.ID + ")"
+		}
+		options = append(options, huh.NewOption(label, profile.ID))
+	}
+	profileID := request.Profiles[0].ID
+	field := huh.NewSelect[string]().Title("Choose your Minecraft profile").Options(options...).Value(&profileID)
+	if err := authlibForm(cmd, field); err != nil {
+		return err
+	}
+	return task.SelectProfile(id, profileID)
 }
 
 func authlibForm(cmd *cobra.Command, fields ...huh.Field) error {

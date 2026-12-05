@@ -22,9 +22,17 @@ func (t *task) clearInput() {
 }
 
 func (r taskRun) awaitInput(payload any) (any, error) {
+	return r.awaitInputUntil(r.ctx, payload)
+}
+
+func (r taskRun) awaitInputUntil(ctx context.Context, payload any) (any, error) {
 	s := r.scheduler
 	s.mu.Lock()
 	if err := r.cancellation(); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	if err := context.Cause(ctx); err != nil {
 		s.mu.Unlock()
 		return nil, err
 	}
@@ -37,9 +45,16 @@ func (r taskRun) awaitInput(payload any) (any, error) {
 
 	select {
 	case reply := <-input.reply:
-		return reply, context.Cause(r.ctx)
-	case <-r.ctx.Done():
-		return nil, context.Cause(r.ctx)
+		return reply, context.Cause(ctx)
+	case <-ctx.Done():
+		s.mu.Lock()
+		if r.task.input == input {
+			r.task.clearInput()
+			r.task.State = TaskRunning
+			s.publish(r.task, TaskChanged)
+		}
+		s.mu.Unlock()
+		return nil, context.Cause(ctx)
 	}
 }
 

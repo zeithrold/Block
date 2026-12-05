@@ -34,11 +34,10 @@ func newGameImportCommand() *cobra.Command {
 }
 
 func importGame(cmd *cobra.Command, archive string, options importOptions) error {
-	directory, err := currentDirectory()
+	launcher, err := currentEngine()
 	if err != nil {
 		return err
 	}
-	launcher := engine.New(directory)
 	defer launcher.Close()
 	request := engine.ImportRequest{Archive: archive, Name: options.name, FilesDir: options.filesDir}
 

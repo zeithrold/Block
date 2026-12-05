@@ -7,10 +7,10 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/launcher"
+	"github.com/zeithrold/block/internal/engine"
 )
 
-func printModList(w io.Writer, list launcher.ContentList, details bool) error {
+func printModList(w io.Writer, list engine.ContentList, details bool) error {
 	if list.ModLoader != "" {
 		if _, err := fmt.Fprintf(w, "Loader: %s\n\n", terminalCell(list.ModLoader)); err != nil {
 			return err
@@ -38,26 +38,23 @@ func newShowModCommand() *cobra.Command {
 		Use: "show <mod-id-or-file>", Short: "Show local metadata and declared dependencies for a mod",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			workspace, err := currentWorkspace()
+			workspace, err := currentEngine()
 			if err != nil {
 				return err
 			}
-			list, err := workspace.ListContent(game, launcher.Mods)
+			defer workspace.Close()
+			selected, err := workspace.FindMods(game, args[0])
 			if err != nil {
 				return err
 			}
-			return showMod(cmd.OutOrStdout(), list.Entries, args[0])
+			return showMod(cmd.OutOrStdout(), selected)
 		},
 	}
 	cmd.Flags().StringVar(&game, "game", "", "Local game name (required in isolated mode)")
 	return cmd
 }
 
-func showMod(w io.Writer, mods []launcher.ContentEntry, query string) error {
-	selected, err := launcher.FindModFiles(mods, query)
-	if err != nil {
-		return err
-	}
+func showMod(w io.Writer, selected []engine.ContentEntry) error {
 	for i, entry := range selected {
 		if i > 0 {
 			if _, err := fmt.Fprintln(w); err != nil {
@@ -71,7 +68,7 @@ func showMod(w io.Writer, mods []launcher.ContentEntry, query string) error {
 	return nil
 }
 
-func printModDetails(w io.Writer, entry launcher.ContentEntry) error {
+func printModDetails(w io.Writer, entry engine.ContentEntry) error {
 	mod := entry.Mod
 	title := mod.Name
 	if mod.Version != "" {

@@ -6,10 +6,10 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/launcher"
+	"github.com/zeithrold/block/internal/engine"
 )
 
-func newGameContentCommand(kind launcher.ContentKind, label string) *cobra.Command {
+func newGameContentCommand(kind engine.ContentKind, label string) *cobra.Command {
 	group := &cobra.Command{Use: string(kind), Short: "Inspect local " + label}
 	var game string
 	var details bool
@@ -22,28 +22,29 @@ func newGameContentCommand(kind launcher.ContentKind, label string) *cobra.Comma
 	}
 	list.Flags().StringVar(&game, "game", "", "Local game name (required in isolated mode)")
 	switch kind {
-	case launcher.Mods:
+	case engine.Mods:
 		list.Flags().BoolVar(&details, "details", false, "Include Mod IDs and JAR filenames")
 		group.AddCommand(newShowModCommand(), newToggleModCommand(true), newToggleModCommand(false), newInstallModCommand(), newCheckModsCommand(), newContentEditCommand(kind))
-	case launcher.ResourcePacks:
+	case engine.ResourcePacks:
 		group.AddCommand(newResourcePackCommand("enable"), newResourcePackCommand("disable"), newResourcePackCommand("move"), newContentEditCommand(kind))
-	case launcher.ShaderPacks:
+	case engine.ShaderPacks:
 		group.AddCommand(newShaderPackCommand("select"), newShaderPackCommand("on"), newShaderPackCommand("off"))
 	}
 	group.AddCommand(list)
 	return group
 }
 
-func listGameContent(cmd *cobra.Command, id string, kind launcher.ContentKind, label string, details bool) error {
-	workspace, err := currentWorkspace()
+func listGameContent(cmd *cobra.Command, id string, kind engine.ContentKind, label string, details bool) error {
+	workspace, err := currentEngine()
 	if err != nil {
 		return err
 	}
+	defer workspace.Close()
 	list, err := workspace.ListContent(id, kind)
 	if err != nil {
 		return err
 	}
-	if kind == launcher.ShaderPacks {
+	if kind == engine.ShaderPacks {
 		state := list.ShaderSwitch
 		if state == "" {
 			state = "Unknown"
@@ -61,19 +62,19 @@ func listGameContent(cmd *cobra.Command, id string, kind launcher.ContentKind, l
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "No %s found for %q.\n", label, id)
 		return err
 	}
-	if kind == launcher.Mods {
+	if kind == engine.Mods {
 		return printModList(cmd.OutOrStdout(), list, details)
 	}
 
 	headers := []string{"NAME"}
 	var shaderRequirements, shaderDescription bool
 	switch kind {
-	case launcher.ResourcePacks:
+	case engine.ResourcePacks:
 		headers = append(headers, "SELECTED", "PRIORITY", "COMPATIBILITY", "DESCRIPTION")
-	case launcher.ShaderPacks:
+	case engine.ShaderPacks:
 		headers = append(headers, "SELECTED")
-		shaderRequirements = slices.ContainsFunc(entries, func(entry launcher.ContentEntry) bool { return entry.ShaderPack.Requirements != "" })
-		shaderDescription = slices.ContainsFunc(entries, func(entry launcher.ContentEntry) bool { return entry.ShaderPack.Description != "" })
+		shaderRequirements = slices.ContainsFunc(entries, func(entry engine.ContentEntry) bool { return entry.ShaderPack.Requirements != "" })
+		shaderDescription = slices.ContainsFunc(entries, func(entry engine.ContentEntry) bool { return entry.ShaderPack.Description != "" })
 		if shaderRequirements {
 			headers = append(headers, "REQUIRES")
 		}
@@ -89,14 +90,14 @@ func listGameContent(cmd *cobra.Command, id string, kind launcher.ContentKind, l
 		}
 		row := []string{name}
 		switch kind {
-		case launcher.ResourcePacks:
+		case engine.ResourcePacks:
 			pack := entry.ResourcePack
 			priority := "—"
 			if pack.Priority > 0 {
 				priority = strconv.Itoa(pack.Priority)
 			}
 			row = append(row, pack.Selected, priority, pack.Compatibility, pack.Description)
-		case launcher.ShaderPacks:
+		case engine.ShaderPacks:
 			pack := entry.ShaderPack
 			row = append(row, pack.Selected)
 			if shaderRequirements {

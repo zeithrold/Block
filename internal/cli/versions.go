@@ -17,11 +17,12 @@ func newVersionsCommand() *cobra.Command {
 }
 
 func listVersions(cmd *cobra.Command, _ []string) error {
-	workspace, err := currentWorkspace()
+	workspace, err := currentEngine()
 	if err != nil {
 		return err
 	}
-	versions, err := workspace.Discover()
+	defer workspace.Close()
+	versions, err := workspace.InstalledVersions()
 	if err != nil {
 		return err
 	}
