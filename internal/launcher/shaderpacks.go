@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -52,18 +53,14 @@ func hasOptiFine(game Manifest) bool {
 	})
 }
 
-func selectedShaderPack(source fs.FS, gameDir string, optiFine bool) shaderSelection {
-	opt := readShaderSelection(source, path.Join(gameDir, "optionsshaders.txt"), false)
-	if optiFine {
-		return opt
+func selectedShaderPack(source fs.FS, gameDir, renderer string) shaderSelection {
+	if renderer != "" {
+		return rendererShaderSelection(source, gameDir, renderer)
 	}
 	var chosen shaderSelection
 	var conflictingPack, conflictingToggle bool
-	for _, selection := range []shaderSelection{
-		opt,
-		readShaderSelection(source, path.Join(gameDir, "config", "iris.properties"), true),
-		readShaderSelection(source, path.Join(gameDir, "config", "oculus.properties"), true),
-	} {
+	for _, name := range []string{"optifine", "iris", "oculus"} {
+		selection := rendererShaderSelection(source, gameDir, name)
 		if selection.known {
 			if chosen.known && selection.name != chosen.name {
 				conflictingPack = true
@@ -86,6 +83,21 @@ func selectedShaderPack(source fs.FS, gameDir string, optiFine bool) shaderSelec
 	return chosen
 }
 
+func rendererShaderSelection(source fs.FS, gameDir, renderer string) shaderSelection {
+	config := path.Join(gameDir, shaderSettingsPaths[renderer])
+	selection := readShaderSelection(source, config, renderer != "optifine")
+	if renderer == "optifine" && selection.toggle != "On" {
+		_, err := fs.Stat(source, config)
+		if selection.toggle != "Off" && !errors.Is(err, fs.ErrNotExist) {
+			return selection
+		}
+		if saved := readOptiFineSelection(source, gameDir); saved != "" {
+			return shaderSelection{name: saved, known: true, toggle: "Off"}
+		}
+	}
+	return selection
+}
+
 func readShaderSelection(source fs.FS, config string, hasToggle bool) shaderSelection {
 	props := readShaderProperties(source, config, false)
 	if props == nil {
@@ -104,8 +116,7 @@ func readShaderSelection(source fs.FS, config string, hasToggle bool) shaderSele
 	} else if name == "" || name == "OFF" || name == "(off)" {
 		state = "Off"
 	}
-	switch name {
-	case "OFF", "(off)", "(internal)":
+	if name == "(internal)" || (!hasToggle && (name == "OFF" || name == "(off)")) {
 		name = ""
 	}
 	return shaderSelection{name: name, known: true, toggle: state}
@@ -164,6 +175,8 @@ func readShaderProperties(source fs.FS, file string, allowUTF8 bool) *properties
 	loader := properties.Loader{Encoding: properties.ISO_8859_1, DisableExpansion: true}
 	if allowUTF8 && utf8.Valid(data) {
 		loader.Encoding = properties.UTF8
+	} else {
+		return decodeShaderSettings(data)
 	}
 	props, err := loader.LoadBytes(data)
 	if err != nil {

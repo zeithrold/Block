@@ -28,6 +28,8 @@ type ContentEntry struct {
 
 type ContentList struct {
 	Entries      []ContentEntry
+	GameDir      string
+	Shared       bool
 	ShaderSwitch string
 	ModLoader    string
 }
@@ -63,7 +65,7 @@ func (w Workspace) ListContent(id string, kind ContentKind) (ContentList, error)
 	if err != nil {
 		return ContentList{}, err
 	}
-	list := ContentList{Entries: content}
+	list := ContentList{Entries: content, GameDir: filepath.Join(w.root, gameDir), Shared: settings.Launch.DataMode == "shared"}
 	if len(content) == 0 && kind != ShaderPacks {
 		return list, nil
 	}
@@ -83,7 +85,8 @@ func (w Workspace) ListContent(id string, kind ContentKind) (ContentList, error)
 		}
 		readResourcePacks(root, gameDir, directory, format, content)
 	case ShaderPacks:
-		selection := selectedShaderPack(root.FS(), filepath.ToSlash(gameDir), hasOptiFine(game.manifest))
+		renderer, _ := shaderRenderer(root, gameDir, game.manifest, "")
+		selection := selectedShaderPack(root.FS(), filepath.ToSlash(gameDir), renderer)
 		list.ShaderSwitch = selection.toggle
 		readShaderPacks(root, directory, selection, content)
 	}

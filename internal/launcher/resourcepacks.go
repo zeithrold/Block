@@ -2,13 +2,13 @@ package launcher
 
 import (
 	"archive/zip"
-	"bufio"
 	"encoding/json"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +16,7 @@ type ResourcePackDetails struct {
 	Selected      string
 	Compatibility string
 	Description   string
+	Priority      int
 }
 
 type resourcePackMetadata struct {
@@ -29,66 +30,54 @@ type resourcePackMetadata struct {
 }
 
 func readResourcePacks(root *os.Root, gameDir, directory string, format packFormat, entries []ContentEntry) {
-	selected := selectedResourcePacks(root.FS(), filepath.ToSlash(filepath.Join(gameDir, "options.txt")), format)
+	var priorities map[string]int
+	if file, err := readGameOptionFile(root, filepath.Join(gameDir, "options.txt")); err == nil {
+		if active, err := resourcePackOrder(minecraftOptions(file.data), entries, format); err == nil && active != nil {
+			priorities = make(map[string]int)
+			for i, name := range active {
+				priorities[name] = i + 1
+			}
+		}
+	}
 	for i, entry := range entries {
 		selection := "Unknown"
 		switch {
-		case selected[entry.Name]:
+		case priorities[entry.Name] != 0:
 			selection = "Yes"
-		case selected != nil:
+		case priorities != nil:
 			selection = "No"
 		}
-		var metadata resourcePackMetadata
-		var metadataOK bool
-		path := filepath.Join(directory, entry.Name)
-		if entry.Directory {
-			metadataOK = readPackJSON(root.FS(), filepath.ToSlash(filepath.Join(path, "pack.mcmeta")), &metadata)
-		} else {
-			metadataOK = readArchiveJSON(root, path, "pack.mcmeta", &metadata)
-		}
-		if !metadataOK {
-			metadata = resourcePackMetadata{}
-		}
+		metadata := readResourcePackMetadata(root, directory, entry)
 		entries[i].ResourcePack = ResourcePackDetails{
 			Selected: selection, Compatibility: metadata.compatibility(format),
-			Description: packDescription(metadata.Pack.Description),
+			Description: packDescription(metadata.Pack.Description), Priority: priorities[entry.Name],
 		}
 	}
+	slices.SortStableFunc(entries, func(a, b ContentEntry) int {
+		first, second := a.ResourcePack.Priority, b.ResourcePack.Priority
+		if first == 0 {
+			first = len(entries) + 1
+		}
+		if second == 0 {
+			second = len(entries) + 1
+		}
+		return first - second
+	})
 }
 
-func selectedResourcePacks(source fs.FS, path string, format packFormat) map[string]bool {
-	info, err := fs.Stat(source, path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil
+func readResourcePackMetadata(root *os.Root, directory string, entry ContentEntry) resourcePackMetadata {
+	var metadata resourcePackMetadata
+	var ok bool
+	path := filepath.Join(directory, entry.Name)
+	if entry.Directory {
+		ok = readPackJSON(root.FS(), filepath.ToSlash(filepath.Join(path, "pack.mcmeta")), &metadata)
+	} else {
+		ok = readArchiveJSON(root, path, "pack.mcmeta", &metadata)
 	}
-	file, err := source.Open(path)
-	if err != nil {
-		return nil
+	if !ok {
+		return resourcePackMetadata{}
 	}
-	defer func() { _ = file.Close() }()
-	var value string
-	scanner := bufio.NewScanner(io.LimitReader(file, 1<<20))
-	for scanner.Scan() {
-		if data, ok := strings.CutPrefix(scanner.Text(), "resourcePacks:"); ok {
-			value = data
-		}
-	}
-	var packs []string
-	if scanner.Err() != nil || json.Unmarshal([]byte(value), &packs) != nil || packs == nil {
-		return nil
-	}
-	selected := make(map[string]bool, len(packs))
-	for _, pack := range packs {
-		if name, ok := strings.CutPrefix(pack, "file/"); ok {
-			selected[name] = true
-			continue
-		}
-		// Older versions saved bare filenames. Built-in packs can also have bare IDs.
-		if format.major < 5 && pack != "vanilla" && pack != "programmer_art" && pack != "high_contrast" {
-			selected[pack] = true
-		}
-	}
-	return selected
+	return metadata
 }
 
 func readArchiveJSON(root *os.Root, path, entry string, target any) bool {

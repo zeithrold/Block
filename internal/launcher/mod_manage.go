@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/gofrs/flock"
 )
 
 type ModChange struct {
@@ -62,18 +60,11 @@ func (w Workspace) SetModEnabled(ctx context.Context, id, selector string, enabl
 		if enabled != entry.Disabled {
 			return entry.Name, false, nil
 		}
-		destination := entry.Name + ".disabled"
-		if enabled {
-			destination = entry.Name[:len(entry.Name)-len(".disabled")]
-		}
-		oldName, newName := filepath.Join(directory, entry.Name), filepath.Join(directory, destination)
-		if err := linkModFile(root, oldName, newName); err != nil {
+		move := planModMove(directory, entry.Name, enabled)
+		if err := applyModMoves(ctx, root, []modMove{move}); err != nil {
 			return "", false, err
 		}
-		if err := root.Remove(oldName); err != nil {
-			return "", false, errors.Join(err, root.Remove(newName))
-		}
-		return destination, true, nil
+		return filepath.Base(move.target), true, nil
 	})
 }
 
@@ -131,56 +122,21 @@ func (w Workspace) InstallMod(ctx context.Context, id, source string) (ModChange
 }
 
 func (w Workspace) changeMods(ctx context.Context, id string, install bool, change func(*os.Root, string, string, *CreatedGame) (string, bool, error)) (ModChange, error) {
-	settings, err := w.readSettings()
-	if err != nil {
-		return ModChange{}, err
-	}
-	mode := settings.Launch.DataMode
-	if mode == "isolated" && id == "" {
-		return ModChange{}, errors.New("specify --game <name> in isolated mode. Use block-cli versions list to find local game names")
-	}
-	if install && id == "" {
-		if err := os.MkdirAll(w.root, 0o700); err != nil {
-			return ModChange{}, err
+	var result ModChange
+	err := w.withGameDirectoryLock(ctx, id, install, func(root *os.Root, gameDir string, shared bool, manifest Manifest) error {
+		directory := filepath.Join(gameDir, string(Mods))
+		if install {
+			if err := root.MkdirAll(directory, 0o700); err != nil {
+				return err
+			}
 		}
-	}
-	root, err := os.OpenRoot(w.root)
-	if err != nil {
-		return ModChange{}, err
-	}
-	defer func() { _ = root.Close() }()
-	var created *CreatedGame
-	if id != "" {
-		manifest, err := readManifest(root, id)
-		if err != nil {
-			return ModChange{}, fmt.Errorf("find game %q: %w", id, err)
+		name, changed, err := change(root, gameDir, directory, manifest.Block)
+		if err == nil {
+			result = ModChange{Path: filepath.Join(w.root, directory, name), Shared: shared, Changed: changed}
 		}
-		created = manifest.Block
-	}
-	gameDir := gameDirectory(id, mode)
-	lock := flock.New(filepath.Join(w.root, gameDir, ".block-launch.lock"))
-	defer func() { _ = lock.Close() }()
-	locked, err := lock.TryLock()
-	if err != nil {
-		return ModChange{}, err
-	}
-	if !locked {
-		return ModChange{}, errors.New("the game directory is in use by another Block command or launch")
-	}
-	if err := ctx.Err(); err != nil {
-		return ModChange{}, err
-	}
-	directory := filepath.Join(gameDir, string(Mods))
-	if install {
-		if err := root.MkdirAll(directory, 0o700); err != nil {
-			return ModChange{}, err
-		}
-	}
-	name, changed, err := change(root, gameDir, directory, created)
-	if err != nil {
-		return ModChange{}, err
-	}
-	return ModChange{Path: filepath.Join(w.root, directory, name), Shared: mode == "shared", Changed: changed}, nil
+		return err
+	})
+	return result, err
 }
 
 func vacantModPath(root *os.Root, path string) error {

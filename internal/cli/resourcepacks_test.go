@@ -31,11 +31,11 @@ func TestResourcePacksListDetails(t *testing.T) {
 	writeFixture(t, filepath.Join(versionDir, "options.txt"), "version:5023\r\nresourcePacks:[\"vanilla\",\"file/Clear UI.zip\",\"file/Damaged.zip\"]\r\n")
 	out := runLauncher(t, "game", "resourcepacks", "list", "--game", "modded")
 	assertContentRows(t, out, []string{
-		"NAME SELECTED COMPATIBILITY DESCRIPTION",
-		"Clear UI.zip Yes Compatible Cleaner menus and icons",
-		"Damaged.zip Yes Unknown",
-		"Old Look/ No Too old Classic look",
-		"Upcoming/ No Too new New textures",
+		"NAME SELECTED PRIORITY COMPATIBILITY DESCRIPTION",
+		"Damaged.zip Yes 1 Unknown",
+		"Clear UI.zip Yes 2 Compatible Cleaner menus and icons",
+		"Old Look/ No — Too old Classic look",
+		"Upcoming/ No — Too new New textures",
 	})
 }
 
@@ -48,14 +48,14 @@ func TestSharedResourcePacksListWithoutTarget(t *testing.T) {
 	writeListingArchive(t, filepath.Join(packDir, "Local.zip"), "pack.mcmeta", `{"pack":{"pack_format":34,"description":"Local pack"}}`)
 	out := runLauncher(t, "game", "resourcepacks", "list")
 	assertContentRows(t, out, []string{
-		"NAME SELECTED COMPATIBILITY DESCRIPTION",
-		"Local.zip Unknown Unknown Local pack",
+		"NAME SELECTED PRIORITY COMPATIBILITY DESCRIPTION",
+		"Local.zip Unknown — Unknown Local pack",
 	})
 	writeFixture(t, filepath.Join(".minecraft", "options.txt"), `resourcePacks:["file/Local.zip"]`)
 	out = runLauncher(t, "game", "resourcepacks", "list")
 	assertContentRows(t, out, []string{
-		"NAME SELECTED COMPATIBILITY DESCRIPTION",
-		"Local.zip Yes Unknown Local pack",
+		"NAME SELECTED PRIORITY COMPATIBILITY DESCRIPTION",
+		"Local.zip Yes 1 Unknown Local pack",
 	})
 }
 

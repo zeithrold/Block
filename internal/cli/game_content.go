@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/spf13/cobra"
 	"github.com/zeithrold/block/internal/launcher"
@@ -20,9 +21,14 @@ func newGameContentCommand(kind launcher.ContentKind, label string) *cobra.Comma
 		},
 	}
 	list.Flags().StringVar(&game, "game", "", "Local game name (required in isolated mode)")
-	if kind == launcher.Mods {
+	switch kind {
+	case launcher.Mods:
 		list.Flags().BoolVar(&details, "details", false, "Include Mod IDs and JAR filenames")
-		group.AddCommand(newShowModCommand(), newToggleModCommand(true), newToggleModCommand(false), newInstallModCommand(), newCheckModsCommand())
+		group.AddCommand(newShowModCommand(), newToggleModCommand(true), newToggleModCommand(false), newInstallModCommand(), newCheckModsCommand(), newContentEditCommand(kind))
+	case launcher.ResourcePacks:
+		group.AddCommand(newResourcePackCommand("enable"), newResourcePackCommand("disable"), newResourcePackCommand("move"), newContentEditCommand(kind))
+	case launcher.ShaderPacks:
+		group.AddCommand(newShaderPackCommand("select"), newShaderPackCommand("on"), newShaderPackCommand("off"))
 	}
 	group.AddCommand(list)
 	return group
@@ -63,7 +69,7 @@ func listGameContent(cmd *cobra.Command, id string, kind launcher.ContentKind, l
 	var shaderRequirements, shaderDescription bool
 	switch kind {
 	case launcher.ResourcePacks:
-		headers = append(headers, "SELECTED", "COMPATIBILITY", "DESCRIPTION")
+		headers = append(headers, "SELECTED", "PRIORITY", "COMPATIBILITY", "DESCRIPTION")
 	case launcher.ShaderPacks:
 		headers = append(headers, "SELECTED")
 		shaderRequirements = slices.ContainsFunc(entries, func(entry launcher.ContentEntry) bool { return entry.ShaderPack.Requirements != "" })
@@ -85,7 +91,11 @@ func listGameContent(cmd *cobra.Command, id string, kind launcher.ContentKind, l
 		switch kind {
 		case launcher.ResourcePacks:
 			pack := entry.ResourcePack
-			row = append(row, pack.Selected, pack.Compatibility, pack.Description)
+			priority := "—"
+			if pack.Priority > 0 {
+				priority = strconv.Itoa(pack.Priority)
+			}
+			row = append(row, pack.Selected, priority, pack.Compatibility, pack.Description)
 		case launcher.ShaderPacks:
 			pack := entry.ShaderPack
 			row = append(row, pack.Selected)
