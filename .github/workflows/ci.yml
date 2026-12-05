@@ -11,6 +11,22 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Lint Go and GitHub Actions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: '1.26.x'
+      - uses: jdx/mise-action@v5.5.0
+        with:
+          version: '2026.10.2'
+          add_shims_to_path: false
+      - run: mise exec -- just lint
+
   test:
     name: Test and build (${{ matrix.os }})
     strategy:
@@ -36,23 +52,24 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           mkdir -p dist
-          name=block
+          name=block-cli
           if [[ "$RUNNER_OS" == Windows ]]; then
-            name=block.exe
+            name=block-cli.exe
           fi
-          go build -trimpath -o "dist/$name" .
+          go build -trimpath -o "dist/$name" ./cmd/block-cli
           "dist/$name" auth --help
+          "dist/$name" auth add authlib --help
           "dist/$name" curseforge --help
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: block-${{ runner.os }}-${{ runner.arch }}
+          name: block-cli-${{ runner.os }}-${{ runner.arch }}
           path: dist/
           if-no-files-found: error
 
   release:
     name: Build and publish release archives
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [lint, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -64,11 +81,45 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.26.x'
-      - uses: goreleaser/goreleaser-action@v7.3.0
-        with:
-          version: 'v2.20.4'
-          args: release --clean
+      - name: Build release archives
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CGO_ENABLED: '0'
           MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: |
+          client_id_pattern='^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$'
+          api_key_pattern='^[-a-zA-Z0-9$./_+=]+$'
+          if [[ ! "$MICROSOFT_CLIENT_ID" =~ $client_id_pattern ]]; then
+            echo "MICROSOFT_CLIENT_ID must be a UUID" >&2
+            exit 1
+          fi
+          if [[ ! "$CURSEFORGE_API_KEY" =~ $api_key_pattern ]]; then
+            echo "CURSEFORGE_API_KEY must be set and contain only API key characters" >&2
+            exit 1
+          fi
+
+          link_pkg=github.com/zeithrold/block/internal/buildconfig
+          ldflags="-X ${link_pkg}.MicrosoftClientID=$MICROSOFT_CLIENT_ID -X ${link_pkg}.CurseForgeAPIKey=$CURSEFORGE_API_KEY"
+          archives="$RUNNER_TEMP/block-release"
+          mkdir -p "$archives"
+          for os in linux darwin windows; do
+            for arch in amd64 arm64; do
+              target="block-cli_${GITHUB_REF_NAME#v}_${os}_${arch}"
+              staging="$(mktemp -d "$RUNNER_TEMP/block-cli.XXXXXX")"
+              name=block-cli
+              if [[ "$os" == windows ]]; then name=block-cli.exe; fi
+              GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "$staging/$name" ./cmd/block-cli
+              if [[ "$os" == windows ]]; then
+                zip -q -j "$archives/$target.zip" "$staging/$name" README.md
+              else
+                tar -czf "$archives/$target.tar.gz" -C "$staging" "$name" -C "$GITHUB_WORKSPACE" README.md
+              fi
+            done
+          done
+          (cd "$archives" && sha256sum -- *.tar.gz *.zip > SHA256SUMS)
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/block-release/* --verify-tag --generate-notes

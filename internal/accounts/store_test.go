@@ -9,20 +9,20 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zalando/go-keyring"
+	"github.com/zeithrold/block/internal/credential"
 )
 
 type memoryKeyring map[string]string
 
-func (k memoryKeyring) Get(_, id string) (string, error) {
+func (k memoryKeyring) Get(id string) (string, error) {
 	value, ok := k[id]
 	if !ok {
-		return "", keyring.ErrNotFound
+		return "", credential.ErrNotFound
 	}
 	return value, nil
 }
-func (k memoryKeyring) Set(_, id, value string) error { k[id] = value; return nil }
-func (k memoryKeyring) Delete(_, id string) error     { delete(k, id); return nil }
+func (k memoryKeyring) Set(id, value string) error { k[id] = value; return nil }
+func (k memoryKeyring) Delete(id string) error     { delete(k, id); return nil }
 
 func TestAccountLifecycle(t *testing.T) {
 	ctx := context.Background()
@@ -71,7 +71,7 @@ func TestAccountLifecycle(t *testing.T) {
 	if _, err := store.Remove(ctx, microsoft.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := keys.Get(credentialService, microsoft.ID); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := keys.Get(microsoft.ID); !errors.Is(err, credential.ErrNotFound) {
 		t.Fatal("Microsoft credential was not removed")
 	}
 	state, err = store.Read()
@@ -99,5 +99,33 @@ func TestConcurrentOfflineAdd(t *testing.T) {
 	state, err := store.Read()
 	if err != nil || len(state.Accounts) != 4 {
 		t.Fatalf("concurrent writes lost an account: %+v, %v", state, err)
+	}
+}
+
+func TestAuthlibAccountsUseServerScopedCredentials(t *testing.T) {
+	keys := memoryKeyring{}
+	store := Store{path: filepath.Join(t.TempDir(), "accounts.json"), keyring: keys}
+	first, err := Authlib("00112233445566778899aabbccddeeff", "Alex", "https://example.test/alpha/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Authlib(first.PlayerID, "Alex", "https://example.test/beta/")
+	if err != nil || first.ID == second.ID {
+		t.Fatalf("Authlib server did not scope account identity: %v", err)
+	}
+	if err := store.Add(t.Context(), first, "fixture-alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), second, "fixture-beta"); err != nil {
+		t.Fatal(err)
+	}
+	if status := store.CredentialState(first, ""); status != "credentials_saved" {
+		t.Fatalf("Authlib status requires unrelated Microsoft configuration: %s", status)
+	}
+	if _, err := store.Remove(t.Context(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.Get(first.ID); !errors.Is(err, credential.ErrNotFound) || keys[second.ID] != "fixture-beta" {
+		t.Fatal("removal changed the wrong credential")
 	}
 }

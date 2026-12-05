@@ -2,8 +2,8 @@ package accounts
 
 import (
 	"context"
-	"crypto/md5" // Mojang's offline UUID format uses a version 3 UUID.
-	"crypto/rand"
+	"crypto/md5" // #nosec G501 -- Minecraft offline identities require a version 3 UUID.
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,10 +15,8 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
-	"github.com/zalando/go-keyring"
+	"github.com/zeithrold/block/internal/credential"
 )
-
-const credentialService = "dev.block.launcher.microsoft"
 
 var playerName = regexp.MustCompile(`^[A-Za-z0-9_]{1,16}$`)
 
@@ -28,6 +26,7 @@ type Account struct {
 	PlayerID string `json:"player_id"`
 	Name     string `json:"name"`
 	ClientID string `json:"client_id,omitempty"`
+	Server   string `json:"server,omitempty"`
 }
 
 type State struct {
@@ -37,45 +36,53 @@ type State struct {
 
 type Store struct {
 	path    string
-	keyring credentialStore
+	keyring credential.Store
 }
-
-type credentialStore interface {
-	Get(string, string) (string, error)
-	Set(string, string, string) error
-	Delete(string, string) error
-}
-
-type systemKeyring struct{}
-
-func (systemKeyring) Get(service, id string) (string, error) { return keyring.Get(service, id) }
-func (systemKeyring) Set(service, id, value string) error    { return keyring.Set(service, id, value) }
-func (systemKeyring) Delete(service, id string) error        { return keyring.Delete(service, id) }
 
 func Open() (Store, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return Store{}, fmt.Errorf("find account directory: %w", err)
 	}
-	return Store{path: filepath.Join(dir, "block", "accounts.json"), keyring: systemKeyring{}}, nil
+	return Store{path: filepath.Join(dir, "block", "accounts.json"), keyring: credential.Keyring{}}, nil
 }
 
 func Offline(name string) (Account, error) {
 	if !playerName.MatchString(name) {
 		return Account{}, errors.New("player name must contain 1–16 ASCII letters, digits, or underscores")
 	}
-	id := md5.Sum([]byte("OfflinePlayer:" + name))
+	id := md5.Sum([]byte("OfflinePlayer:" + name)) // #nosec G401 -- Required by the offline UUID format.
 	id[6] = (id[6] & 0x0f) | 0x30
 	id[8] = (id[8] & 0x3f) | 0x80
 	return newAccount("offline", hex.EncodeToString(id[:]), name, ""), nil
 }
 
 func Microsoft(id, name, clientID string) (Account, error) {
+	account, err := onlineAccount("microsoft", id, name)
+	account.ClientID = clientID
+	return account, err
+}
+
+func Authlib(id, name, server string) (Account, error) {
+	account, err := onlineAccount("authlib", id, name)
+	if err != nil {
+		return Account{}, err
+	}
+	if server == "" {
+		return Account{}, errors.New("Authlib account requires an API root")
+	}
+	sum := sha256.Sum256([]byte(server))
+	account.ID = "authlib:" + hex.EncodeToString(sum[:16]) + ":" + account.PlayerID
+	account.Server = server
+	return account, nil
+}
+
+func onlineAccount(provider, id, name string) (Account, error) {
 	canonicalID, err := hex.DecodeString(id)
 	if err != nil || len(canonicalID) != 16 || !playerName.MatchString(name) {
 		return Account{}, errors.New("invalid Minecraft profile")
 	}
-	return newAccount("microsoft", hex.EncodeToString(canonicalID), name, clientID), nil
+	return newAccount(provider, hex.EncodeToString(canonicalID), name, ""), nil
 }
 
 func newAccount(provider, id, name, clientID string) Account {
@@ -98,7 +105,7 @@ func (s State) Lookup(selector string) (Account, error) {
 	case 1:
 		return matches[0], nil
 	default:
-		return Account{}, fmt.Errorf("account %q is ambiguous; use the account ID from block auth list", selector)
+		return Account{}, fmt.Errorf("account %q is ambiguous; use the account ID from block-cli auth list", selector)
 	}
 }
 
@@ -120,7 +127,13 @@ func (s Store) Read() (State, error) {
 	return state, nil
 }
 
-func (s Store) Add(ctx context.Context, account Account, refreshToken string) error {
+func (s Store) Add(ctx context.Context, account Account, secret string) error {
+	if account.Provider == "offline" && secret != "" {
+		return errors.New("offline accounts do not accept credentials")
+	}
+	if account.Provider != "offline" && secret == "" {
+		return errors.New("online accounts require a credential")
+	}
 	return s.withLock(ctx, func(state State) error {
 		updated := false
 		for i, existing := range state.Accounts {
@@ -136,10 +149,10 @@ func (s Store) Add(ctx context.Context, account Account, refreshToken string) er
 		if state.DefaultID == "" {
 			state.DefaultID = account.ID
 		}
-		if refreshToken == "" {
+		if secret == "" {
 			return s.write(state)
 		}
-		return s.updateCredential(state, account, refreshToken)
+		return s.updateCredential(state, account, secret)
 	})
 }
 
@@ -174,7 +187,7 @@ func (s Store) Remove(ctx context.Context, selector string) (Account, error) {
 		if state.DefaultID == account.ID {
 			state.DefaultID = ""
 		}
-		if account.Provider == "microsoft" {
+		if account.Provider != "offline" {
 			return s.updateCredential(state, account, "")
 		}
 		return s.write(state)
@@ -183,35 +196,24 @@ func (s Store) Remove(ctx context.Context, selector string) (Account, error) {
 }
 
 func (s Store) ProbeCredentials() error {
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return errors.New("could not prepare credential store check")
-	}
-	id := "probe:" + hex.EncodeToString(nonce[:])
-	if err := s.keyring.Set(credentialService, id, "block credential store probe"); err != nil {
-		return errors.New("system credential store is unavailable or locked")
-	}
-	value, err := s.keyring.Get(credentialService, id)
-	cleanupErr := s.keyring.Delete(credentialService, id)
-	if err != nil || cleanupErr != nil || value != "block credential store probe" {
-		return errors.New("system credential store did not pass its read/write check")
-	}
-	return nil
+	return credential.Probe(s.keyring)
 }
 
 func (s Store) CredentialState(account Account, clientID string) string {
 	if account.Provider == "offline" {
 		return "offline"
 	}
-	if clientID == "" {
-		return "client_id_missing"
+	if account.Provider == "microsoft" {
+		if clientID == "" {
+			return "client_id_missing"
+		}
+		if account.ClientID != clientID {
+			return "reauthentication_required"
+		}
 	}
-	if account.ClientID != clientID {
-		return "reauthentication_required"
-	}
-	value, err := s.keyring.Get(credentialService, account.ID)
+	value, err := s.keyring.Get(account.ID)
 	switch {
-	case errors.Is(err, keyring.ErrNotFound), err == nil && value == "":
+	case errors.Is(err, credential.ErrNotFound), err == nil && value == "":
 		return "credentials_missing"
 	case err != nil:
 		return "credential_store_unavailable"
@@ -221,9 +223,9 @@ func (s Store) CredentialState(account Account, clientID string) string {
 }
 
 func (s Store) updateCredential(state State, account Account, value string) error {
-	old, err := s.keyring.Get(credentialService, account.ID)
+	old, err := s.keyring.Get(account.ID)
 	hadEntry := err == nil
-	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+	if err != nil && !errors.Is(err, credential.ErrNotFound) {
 		return errors.New("system credential store is unavailable or locked")
 	}
 	if err := s.setCredential(account.ID, value); err != nil {
@@ -240,17 +242,17 @@ func (s Store) updateCredential(state State, account Account, value string) erro
 
 func (s Store) setCredential(id, value string) error {
 	if value == "" {
-		if err := s.keyring.Delete(credentialService, id); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		if err := s.keyring.Delete(id); err != nil && !errors.Is(err, credential.ErrNotFound) {
 			return errors.New("could not remove the saved credential")
 		}
-	} else if err := s.keyring.Set(credentialService, id, value); err != nil {
+	} else if err := s.keyring.Set(id, value); err != nil {
 		return errors.New("could not save the credential in the system credential store")
 	}
 	return nil
 }
 
 func (s Store) withLock(ctx context.Context, change func(State) error) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("create account directory: %w", err)
 	}
 	lock := flock.New(s.path + ".lock")
@@ -261,7 +263,7 @@ func (s Store) withLock(ctx context.Context, change func(State) error) error {
 	if !locked {
 		return errors.New("could not lock the account store")
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	state, err := s.Read()
 	if err != nil {
 		return err
@@ -274,7 +276,7 @@ func (s Store) write(state State) error {
 	if err != nil {
 		return fmt.Errorf("prepare accounts file: %w", err)
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	enc := json.NewEncoder(file)
 	enc.SetIndent("", "  ")
 	err = enc.Encode(state)

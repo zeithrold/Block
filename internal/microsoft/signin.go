@@ -78,14 +78,16 @@ func (c Client) device(ctx context.Context, out io.Writer) (*oauth2.Token, error
 	if err != nil || uri.Scheme != "https" || uri.User != nil ||
 		(uri.Host != "microsoft.com" && uri.Host != "www.microsoft.com" && uri.Host != "login.microsoftonline.com") ||
 		device.DeviceCode == "" || device.UserCode == "" || !device.Expiry.After(time.Now()) {
-		return nil, errors.New("Microsoft returned an invalid device authorization response")
+		return nil, errors.New("invalid device authorization response from Microsoft")
 	}
 	for _, char := range device.UserCode {
 		if (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '-' {
-			return nil, errors.New("Microsoft returned an invalid device user code")
+			return nil, errors.New("invalid device user code returned by Microsoft")
 		}
 	}
-	fmt.Fprintf(out, "Open %s and enter code %s. Press Ctrl+C to cancel.\n", uri, device.UserCode)
+	if _, err := fmt.Fprintf(out, "Open %s and enter code %s. Press Ctrl+C to cancel.\n", uri, device.UserCode); err != nil {
+		return nil, err
+	}
 	token, err := c.oauth.DeviceAccessToken(ctx, device)
 	if err != nil {
 		return nil, oauthError(ctx, "complete device sign-in", err)
@@ -101,12 +103,16 @@ type callbackResult struct {
 func (c Client) callback(ctx context.Context, out io.Writer) (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, errors.New("could not start the browser callback; try --device-code")
 	}
-	defer listener.Close()
-	port := listener.Addr().(*net.TCPAddr).Port
+	defer func() { _ = listener.Close() }()
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		return nil, errors.New("could not determine the browser callback port")
+	}
+	port := address.Port
 	c.oauth.RedirectURL = fmt.Sprintf("http://localhost:%d%s", port, callbackPath)
 	verifier := oauth2.GenerateVerifier()
 	var nonce [32]byte
@@ -127,26 +133,34 @@ func (c Client) callback(ctx context.Context, out io.Writer) (*oauth2.Token, err
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		result := callbackResult{code: q.Get("code")}
 		if q.Get("error") != "" || result.code == "" {
-			result.err = errors.New("Microsoft did not authorize sign-in")
+			result.err = errors.New("sign-in was not authorized by Microsoft")
 		}
 		select {
 		case results <- result:
-			fmt.Fprintln(w, "You can close this tab and return to Block.")
+			_, _ = fmt.Fprintln(w, "You can close this tab and return to Block.")
 		default:
 			http.Error(w, "Sign-in callback already received.", http.StatusGone)
 		}
 	})
 	server := &http.Server{Handler: mux, ErrorLog: log.New(io.Discard, "", 0), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, MaxHeaderBytes: 16 << 10}
-	defer server.Close()
-	go server.Serve(listener)
+	defer func() { _ = server.Close() }()
+	serverStopped := make(chan struct{})
+	go func() {
+		_ = server.Serve(listener)
+		close(serverStopped)
+	}()
 	authURL := c.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("prompt", "select_account"))
 	if err := c.openBrowser(authURL); err != nil {
 		return nil, errors.New("could not open the browser; try --device-code")
 	}
-	fmt.Fprintln(out, "Complete Microsoft sign-in in the browser. Press Ctrl+C to cancel.")
+	if _, err := fmt.Fprintln(out, "Complete Microsoft sign-in in the browser. Press Ctrl+C to cancel."); err != nil {
+		return nil, err
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-serverStopped:
+		return nil, errors.New("the browser callback stopped before completing sign-in")
 	case result := <-results:
 		if result.err != nil {
 			return nil, result.err
@@ -169,7 +183,7 @@ func oauthError(ctx context.Context, operation string, err error) error {
 		case "invalid_client", "unauthorized_client":
 			return fmt.Errorf("%s: Microsoft rejected this app registration", operation)
 		case "access_denied", "authorization_declined":
-			return errors.New("Microsoft sign-in was declined")
+			return errors.New("sign-in with Microsoft was declined")
 		case "expired_token", "invalid_grant":
 			return fmt.Errorf("%s: authorization expired or is invalid; start sign-in again", operation)
 		}

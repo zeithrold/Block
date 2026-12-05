@@ -39,7 +39,11 @@ func New(key string) (Client, error) {
 	if key == "" {
 		return Client{}, errors.New("this build has no CurseForge API key")
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return Client{}, errors.New("standard HTTP transport is unavailable")
+	}
+	transport := defaultTransport.Clone()
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	transport.DialContext = (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	return Client{http: &http.Client{
@@ -100,13 +104,13 @@ func (c Client) Download(ctx context.Context, projectID, fileID int64, destinati
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	file, err := os.CreateTemp(filepath.Dir(destination), ".block-download-*")
 	if err != nil {
 		return fmt.Errorf("prepare download: %w", err)
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	_, err = io.Copy(file, resp.Body)
 	if err = errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("save download: %w", err)
@@ -123,7 +127,7 @@ func (c Client) getJSON(ctx context.Context, endpoint, operation string, result 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	const limit = 4 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || len(data) > limit || json.Unmarshal(data, result) != nil {
@@ -145,7 +149,7 @@ func (c Client) get(ctx context.Context, endpoint, operation string) (*http.Resp
 		return nil, fmt.Errorf("%s: request failed", operation)
 	}
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("%s: CurseForge returned HTTP %d", operation, resp.StatusCode)
 	}
 	return resp, nil

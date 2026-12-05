@@ -35,7 +35,9 @@ func newCurseForgeCommand() *cobra.Command {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(projects)
 			}
 			for _, project := range projects {
-				fmt.Fprintf(cmd.OutOrStdout(), "%d\t%s\t%s\n", project.ID, project.Slug, project.Name)
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%d\t%s\t%s\n", project.ID, project.Slug, project.Name); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -63,8 +65,8 @@ func newCurseForgeCommand() *cobra.Command {
 			}); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), output)
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), output)
+			return err
 		},
 	}
 	download.Flags().StringVarP(&output, "output", "o", "", "Destination file (required)")

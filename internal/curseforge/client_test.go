@@ -53,7 +53,7 @@ func TestDownloadAuthenticatesOnlyCurseForge(t *testing.T) {
 	if err := client.Download(context.Background(), 1, 2, output); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(output)
+	data, err := os.ReadFile(output) // #nosec G304 -- output is a path in the test temporary directory.
 	if err != nil || string(data) != "synthetic archive" || len(calls) != 3 {
 		t.Fatalf("unexpected download result: %q, %v, %v", data, err, calls)
 	}
@@ -67,7 +67,7 @@ func TestDownloadAuthenticatesOnlyCurseForge(t *testing.T) {
 }
 
 func TestTransportStripsCredentialFromUntrustedRequest(t *testing.T) {
-	request, err := http.NewRequest(http.MethodGet, "http://edge.forgecdn.net/file", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://edge.forgecdn.net/file", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,5 +78,8 @@ func TestTransportStripsCredentialFromUntrustedRequest(t *testing.T) {
 		}
 		return nil, fmt.Errorf("stop test request")
 	})}
-	_, _ = transport.RoundTrip(request)
+	resp, _ := transport.RoundTrip(request)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 }

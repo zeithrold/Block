@@ -40,7 +40,7 @@ func TestBrowserCallbackVerifiesStateAndPKCE(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"access_token":"synthetic-access","refresh_token":"synthetic-refresh"}`)
+		_, _ = fmt.Fprint(w, `{"access_token":"synthetic-access","refresh_token":"synthetic-refresh"}`)
 	}))
 	defer tokenServer.Close()
 	client.oauth.Endpoint.TokenURL = tokenServer.URL
@@ -60,11 +60,15 @@ func TestBrowserCallbackVerifiesStateAndPKCE(t *testing.T) {
 			state  string
 			status int
 		}{{"wrong-state", 400}, {q.Get("state"), 200}} {
-			resp, err := http.Get(callback + url.QueryEscape(request.state))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, callback+url.QueryEscape(request.state), nil)
 			if err != nil {
 				return err
 			}
-			resp.Body.Close()
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return err
+			}
+			_ = resp.Body.Close()
 			if resp.StatusCode != request.status {
 				return fmt.Errorf("callback returned HTTP %d, expected %d", resp.StatusCode, request.status)
 			}

@@ -21,7 +21,7 @@ func main() {
 
 func newRootCommand() *cobra.Command {
 	root := &cobra.Command{
-		Use:           "block",
+		Use:           "block-cli",
 		Short:         "Minecraft launcher CLI",
 		SilenceErrors: true,
 		SilenceUsage:  true,

@@ -1,4 +1,4 @@
 /.env
 /dist/
-/block
-/block.exe
+/block-cli
+/block-cli.exe

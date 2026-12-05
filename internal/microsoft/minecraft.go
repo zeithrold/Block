@@ -24,14 +24,14 @@ type xboxToken struct {
 
 func (token xboxToken) hash() (string, error) {
 	if token.Token == "" || len(token.DisplayClaims.XUI) == 0 || token.DisplayClaims.XUI[0].UserHash == "" {
-		return "", errors.New("Xbox returned an incomplete identity")
+		return "", errors.New("incomplete identity returned by Xbox")
 	}
 	return token.DisplayClaims.XUI[0].UserHash, nil
 }
 
 func (c Client) MinecraftAccount(ctx context.Context, token *oauth2.Token) (accounts.Account, error) {
 	if token.RefreshToken == "" || token.AccessToken == "" {
-		return accounts.Account{}, errors.New("Microsoft did not return the required OAuth tokens")
+		return accounts.Account{}, errors.New("required OAuth tokens were missing from the Microsoft response")
 	}
 
 	var user xboxToken
@@ -58,7 +58,7 @@ func (c Client) MinecraftAccount(ctx context.Context, token *oauth2.Token) (acco
 		return accounts.Account{}, err
 	}
 	if hash, err := xsts.hash(); err != nil || hash != userHash {
-		return accounts.Account{}, errors.New("Xbox returned a mismatched identity")
+		return accounts.Account{}, errors.New("the Xbox identity did not match the sign-in")
 	}
 
 	var minecraft struct {
@@ -71,7 +71,7 @@ func (c Client) MinecraftAccount(ctx context.Context, token *oauth2.Token) (acco
 		return accounts.Account{}, err
 	}
 	if minecraft.AccessToken == "" {
-		return accounts.Account{}, errors.New("Minecraft returned an incomplete session")
+		return accounts.Account{}, errors.New("incomplete session returned by Minecraft")
 	}
 
 	var entitlements struct {
@@ -127,7 +127,7 @@ func (c Client) request(ctx context.Context, stage, endpoint, bearer string, bod
 		}
 		return fmt.Errorf("%s: request failed", stage)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: service returned HTTP %d", stage, resp.StatusCode)
 	}

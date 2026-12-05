@@ -50,12 +50,12 @@ func newAuthCommand() *cobra.Command {
 			if err := store.Add(cmd.Context(), account, token.RefreshToken); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), account.ID)
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), account.ID)
+			return err
 		},
 	}
 	microsoftCmd.Flags().BoolVar(&deviceCode, "device-code", false, "Authorize using a URL and a device code")
-	add.AddCommand(microsoftCmd, &cobra.Command{
+	add.AddCommand(microsoftCmd, newAuthlibCommand(), &cobra.Command{
 		Use: "offline <name>", Short: "Add a local offline player", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			account, err := accounts.Offline(args[0])
@@ -69,8 +69,8 @@ func newAuthCommand() *cobra.Command {
 			if err := store.Add(cmd.Context(), account, ""); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), account.ID)
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), account.ID)
+			return err
 		},
 	})
 	auth.AddCommand(add, newAuthQuery("list"), newAuthQuery("status"), newAuthUse(), newAuthRemove())
@@ -97,39 +97,42 @@ func newAuthQuery(name string) *cobra.Command {
 			out := cmd.OutOrStdout()
 			if name == "status" {
 				status := struct {
-					Account     *accounts.Account `json:"account"`
-					Credentials string            `json:"credentials"`
-				}{Credentials: "no_default_account"}
+					Account *accounts.Account `json:"account"`
+					State   string            `json:"credentials"`
+				}{State: "no_default_account"}
 				if state.DefaultID != "" {
 					account, err := state.Lookup(state.DefaultID)
 					if err != nil {
 						return err
 					}
 					status.Account = &account
-					status.Credentials = store.CredentialState(account, strings.ToLower(strings.TrimSpace(buildconfig.MicrosoftClientID)))
+					status.State = store.CredentialState(account, strings.ToLower(strings.TrimSpace(buildconfig.MicrosoftClientID)))
 				}
 				if asJSON {
 					return json.NewEncoder(out).Encode(status)
 				}
 				if status.Account == nil {
-					fmt.Fprintln(out, "No default account.")
-				} else {
-					fmt.Fprintf(out, "%s (%s): %s\n", status.Account.Name, status.Account.ID, status.Credentials)
+					_, err := fmt.Fprintln(out, "No default account.")
+					return err
 				}
-				return nil
+				_, err := fmt.Fprintf(out, "%s (%s): %s\n", accountLabel(*status.Account), status.Account.ID, status.State)
+				return err
 			}
 			if asJSON {
 				return json.NewEncoder(out).Encode(state)
 			}
 			if len(state.Accounts) == 0 {
-				fmt.Fprintln(out, "No saved accounts.")
+				_, err := fmt.Fprintln(out, "No saved accounts.")
+				return err
 			}
 			for _, account := range state.Accounts {
 				marker := " "
 				if account.ID == state.DefaultID {
 					marker = "*"
 				}
-				fmt.Fprintf(out, "%s %s\t%s\t%s\n", marker, account.Name, account.Provider, account.ID)
+				if _, err := fmt.Fprintf(out, "%s %s\t%s\t%s\n", marker, accountLabel(account), account.Provider, account.ID); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -162,7 +165,7 @@ func newAuthUse() *cobra.Command {
 				}
 				options := make([]huh.Option[string], 0, len(state.Accounts))
 				for _, account := range state.Accounts {
-					label := fmt.Sprintf("%s (%s) · %s", account.Name, account.Provider, account.ID)
+					label := fmt.Sprintf("%s (%s) · %s", accountLabel(account), account.Provider, account.ID)
 					options = append(options, huh.NewOption(label, account.ID).Selected(account.ID == state.DefaultID))
 				}
 				field := huh.NewSelect[string]().Title("Default Minecraft account").Options(options...).Value(&selector)
@@ -174,8 +177,8 @@ func newAuthUse() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), account.ID)
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), account.ID)
+			return err
 		},
 	}
 }
@@ -200,7 +203,7 @@ func newAuthRemove() *cobra.Command {
 					return err
 				}
 				var confirm bool
-				field := huh.NewConfirm().Title(fmt.Sprintf("Remove %s (%s)?", account.Name, account.Provider)).Value(&confirm)
+				field := huh.NewConfirm().Title(fmt.Sprintf("Remove %s (%s)?", accountLabel(account), account.Provider)).Value(&confirm)
 				if err := huh.NewForm(huh.NewGroup(field)).WithInput(cmd.InOrStdin()).WithOutput(cmd.ErrOrStderr()).RunWithContext(cmd.Context()); err != nil {
 					return err
 				}
@@ -213,8 +216,8 @@ func newAuthRemove() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), account.ID)
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), account.ID)
+			return err
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip interactive confirmation")
@@ -225,4 +228,11 @@ func interactive(cmd *cobra.Command) bool {
 	in, inOK := cmd.InOrStdin().(*os.File)
 	out, outOK := cmd.ErrOrStderr().(*os.File)
 	return inOK && outOK && term.IsTerminal(in.Fd()) && term.IsTerminal(out.Fd())
+}
+
+func accountLabel(account accounts.Account) string {
+	if account.Server != "" {
+		return fmt.Sprintf("%s @ %s", account.Name, account.Server)
+	}
+	return account.Name
 }

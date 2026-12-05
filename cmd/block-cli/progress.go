@@ -47,7 +47,9 @@ func (m progressModel) View() tea.View {
 
 func withProgress(cmd *cobra.Command, message string, work func(context.Context) error) error {
 	if !interactive(cmd) {
-		fmt.Fprintln(cmd.ErrOrStderr(), message)
+		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), message); err != nil {
+			return err
+		}
 		return work(cmd.Context())
 	}
 	ctx, cancel := context.WithCancel(cmd.Context())
@@ -61,5 +63,9 @@ func withProgress(cmd *cobra.Command, message string, work func(context.Context)
 	if err != nil {
 		return errors.Join(ctx.Err(), err)
 	}
-	return result.(progressModel).result
+	final, ok := result.(progressModel)
+	if !ok {
+		return errors.New("progress view returned an unexpected result")
+	}
+	return final.result
 }
