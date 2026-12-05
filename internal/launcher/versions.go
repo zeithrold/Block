@@ -71,10 +71,17 @@ type Manifest struct {
 
 // CreatedGame records the component selection that produced a local version.
 type CreatedGame struct {
-	Minecraft   string `json:"minecraft"`
-	ModLoader   string `json:"modloader,omitempty"`
-	OptiFine    string `json:"optifine,omitempty"`
-	OptiFineMod string `json:"optifineMod,omitempty"`
+	Minecraft   string   `json:"minecraft"`
+	ModLoader   string   `json:"modloader,omitempty"`
+	OptiFine    string   `json:"optifine,omitempty"`
+	OptiFineMod string   `json:"optifineMod,omitempty"`
+	Modpack     *Modpack `json:"modpack,omitempty"`
+}
+
+type Modpack struct {
+	Source  string `json:"source"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 func ComposeVersion(id string, game CreatedGame, layers ...Manifest) (Manifest, error) {

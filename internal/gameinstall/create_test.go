@@ -7,6 +7,7 @@ import (
 	"crypto/sha1" // #nosec G505 -- Construct fixtures using Mojang's artifact checksum format.
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -115,6 +116,79 @@ func TestCreatePublishesCompleteNamedGamesAndReusesDownloads(t *testing.T) {
 	}
 	if err := catalog.Create(t.Context(), workspace, fabric); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("a duplicate game should report a name conflict: %v", err)
+	}
+}
+
+func TestImportPublishesWithPackFilesOnlyAfterSuccess(t *testing.T) {
+	const address = "https://example.test/pack-base.jar"
+	version := launcher.Manifest{ID: "1.21.1", Type: "release", MainClass: "test.Main"}
+	clientFile := testArtifact(address, "Minecraft client")
+	version.Downloads.Client = &clientFile
+	raw, err := json.Marshal(version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := testArtifact("https://example.test/pack-base.json", string(raw))
+	catalog := Catalog{client: &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+		var data string
+		switch req.URL.String() {
+		case mojangCatalog:
+			data = fmt.Sprintf(`{"versions":[{"id":"1.21.1","url":%q,"sha1":%q}]}`, descriptor.URL, descriptor.SHA1)
+		case descriptor.URL:
+			data = string(raw)
+		case address:
+			data = "Minecraft client"
+		default:
+			return nil, fmt.Errorf("unexpected request %s", req.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})}}
+
+	dir := t.TempDir()
+	w := launcher.NewWorkspace(dir)
+	spec := Request{Name: "fixture", Version: "1.21.1"}
+	pack := launcher.Modpack{Source: "modrinth", Name: "Fixture", Version: "1"}
+	write := func(ctx context.Context, root *os.Root) error {
+		if err := root.Mkdir("mods", 0o700); err != nil {
+			return err
+		}
+		return root.WriteFile(filepath.Join("mods", "jar-fixture.jar"), []byte("supplement"), 0o600)
+	}
+	if err := catalog.Import(t.Context(), w, spec, pack, write); err == nil || !strings.Contains(err.Error(), "isolated") {
+		t.Fatalf("pack was accepted in shared mode: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "block.toml"), []byte("[launch]\ndata_mode='isolated'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = catalog.Import(t.Context(), w, spec, pack, func(ctx context.Context, root *os.Root) error {
+		if err := write(ctx, root); err != nil {
+			return err
+		}
+		return errors.New("test extraction failure")
+	})
+	if err == nil || !strings.Contains(err.Error(), "test extraction failure") {
+		t.Fatalf("stage error was not returned: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(w.Root(), "versions", spec.Name)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed import published a version directory: %v", err)
+	}
+	if err := catalog.Import(t.Context(), w, spec, pack, write); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(w.Root(), "versions", spec.Name)
+	directory, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = directory.Close() }()
+	data, err := directory.ReadFile(spec.Name + ".json")
+	var result launcher.Manifest
+	if err != nil || json.Unmarshal(data, &result) != nil || result.Block == nil || result.Block.Modpack == nil ||
+		*result.Block.Modpack != pack {
+		t.Fatalf("missing pack provenance in the published version: %v", err)
+	}
+	if got, err := directory.ReadFile(filepath.Join("mods", "jar-fixture.jar")); err != nil || string(got) != "supplement" {
+		t.Fatalf("missing staged mod: %v", err)
 	}
 }
 

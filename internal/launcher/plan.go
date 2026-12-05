@@ -70,6 +70,11 @@ func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runt
 		versionDir = stagedDir
 		client = filepath.Join(stagedDir, v.id+".jar")
 	}
+	if game := v.manifest.Block; game != nil && game.Modpack != nil {
+		if err := checkPackIsolation(settings); err != nil {
+			return Plan{}, err
+		}
+	}
 	if mod := v.manifest.Block; mod != nil && mod.OptiFineMod != "" {
 		if err := w.checkManagedMod(settings, mod.OptiFineMod); err != nil {
 			return Plan{}, err

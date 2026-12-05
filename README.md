@@ -75,6 +75,33 @@ The name becomes the local version ID in `.minecraft/versions/`. Block
 publishes the version after preparing its client files and dependencies.
 The Minecraft installation shares verified downloads among named versions.
 
+## Import a modpack
+
+Import a CurseForge export ZIP or a Modrinth MRPack into a named local version.
+Set `launch.data_mode = "isolated"` in the workspace's `block.toml` so the
+pack's mods and configs go into its own game directory.
+
+```console
+block-cli game import ./pack.mrpack --name modded --dry-run
+block-cli game import ./pack.mrpack --name modded
+block-cli game import ./curseforge-pack.zip --name another-pack --files-dir ~/Downloads
+block-cli launch modded
+```
+
+The pack selects the Minecraft and mod loader versions. Fabric, Forge and
+NeoForge use the existing game creation installer. Block applies bundled
+overrides after the downloaded files, with Modrinth client overrides taking
+precedence over general overrides. Optional and server-only entries are skipped.
+
+CurseForge packs with referenced files require a Block build with the
+CurseForge API key. If a required file is unavailable from its listed source, Block
+looks for the exact file on Modrinth using its published hash. Any remaining
+files are listed together with official links where available. Choose a
+directory of manually downloaded files to recheck in the terminal, or rerun
+with `--files-dir`. Block uses the file size and hashes to match downloads,
+including renamed browser copies. Verified files are cached
+for retries, and the version is published once all required files are ready.
+
 ## Launch installed Minecraft versions
 
 Run Block from the directory that contains the Minecraft installation.

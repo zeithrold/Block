@@ -26,6 +26,17 @@ type Request struct {
 }
 
 func (c Catalog) Create(ctx context.Context, workspace launcher.Workspace, request Request) error {
+	return c.create(ctx, workspace, request, nil, nil)
+}
+
+func (c Catalog) Import(ctx context.Context, workspace launcher.Workspace, request Request, pack launcher.Modpack, install func(context.Context, *os.Root) error) error {
+	if err := workspace.CheckPackIsolation(); err != nil {
+		return err
+	}
+	return c.create(ctx, workspace, request, &pack, install)
+}
+
+func (c Catalog) create(ctx context.Context, workspace launcher.Workspace, request Request, pack *launcher.Modpack, install func(context.Context, *os.Root) error) error {
 	if !launcher.ValidVersionID(request.Name) || request.Version == "" {
 		return errors.New("provide a Minecraft version and a valid local game name")
 	}
@@ -97,7 +108,7 @@ func (c Catalog) Create(ctx context.Context, workspace launcher.Workspace, reque
 		return err
 	}
 	layers = append(layers, loaderManifest)
-	selection := launcher.CreatedGame{Minecraft: request.Version, ModLoader: loader.String()}
+	selection := launcher.CreatedGame{Minecraft: request.Version, ModLoader: loader.String(), Modpack: pack}
 	if optifine != nil {
 		selection.OptiFine = optifine.build
 		switch loader.Kind {
@@ -112,6 +123,16 @@ func (c Catalog) Create(ctx context.Context, workspace launcher.Workspace, reque
 				return err
 			}
 			layers = append(layers, layer)
+		}
+	}
+	if install != nil {
+		gameRoot, err := root.OpenRoot(game)
+		if err != nil {
+			return err
+		}
+		err = install(ctx, gameRoot)
+		if err := errors.Join(err, gameRoot.Close()); err != nil {
+			return fmt.Errorf("stage modpack: %w", err)
 		}
 	}
 	result, err := launcher.ComposeVersion(request.Name, selection, layers...)

@@ -73,6 +73,21 @@ func (w Workspace) CheckModIsolation() error {
 	return w.checkManagedMod(settings, "OptiFine.jar")
 }
 
+func (w Workspace) CheckPackIsolation() error {
+	data, err := w.readSettings()
+	if err != nil {
+		return err
+	}
+	return checkPackIsolation(data)
+}
+
+func checkPackIsolation(data settings) error {
+	if data.Launch.DataMode != "isolated" {
+		return errors.New("modpacks require isolated game data. Set launch.data_mode to isolated in block.toml")
+	}
+	return nil
+}
+
 func (w Workspace) checkManagedMod(settings settings, mod string) error {
 	if !ValidVersionID(mod) {
 		return fmt.Errorf("invalid OptiFine file name %q", mod)

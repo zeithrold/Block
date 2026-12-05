@@ -13,8 +13,8 @@ import (
 )
 
 func newGameCommand() *cobra.Command {
-	game := &cobra.Command{Use: "game", Short: "Create Minecraft games"}
-	game.AddCommand(newGameCreateCommand())
+	game := &cobra.Command{Use: "game", Short: "Create and import Minecraft games"}
+	game.AddCommand(newGameCreateCommand(), newGameImportCommand())
 	return game
 }
 
