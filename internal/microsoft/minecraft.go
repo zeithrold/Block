@@ -8,9 +8,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/zeithrold/block/internal/accounts"
 	"golang.org/x/oauth2"
+)
+
+const (
+	xboxAuthentication = "Xbox authentication"
+	xboxAuthorization  = "Xbox authorization"
 )
 
 type xboxToken struct {
@@ -18,6 +24,7 @@ type xboxToken struct {
 	DisplayClaims struct {
 		XUI []struct {
 			UserHash string `json:"uhs"`
+			XUID     string `json:"xid"`
 		}
 	}
 }
@@ -34,31 +41,42 @@ func (c Client) MinecraftAccount(ctx context.Context, token *oauth2.Token) (acco
 		return accounts.Account{}, errors.New("required OAuth tokens were missing from the Microsoft response")
 	}
 
+	session, err := c.GameSession(ctx, token.AccessToken)
+	return session.Account, err
+}
+
+type GameSession struct {
+	Account     accounts.Account
+	AccessToken string
+	XUID        string
+}
+
+func (c Client) GameSession(ctx context.Context, accessToken string) (GameSession, error) {
 	var user xboxToken
-	err := c.request(ctx, "Xbox authentication", "https://user.auth.xboxlive.com/user/authenticate", "", map[string]any{
-		"Properties":   map[string]string{"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": "d=" + token.AccessToken},
+	err := c.request(ctx, xboxAuthentication, "https://user.auth.xboxlive.com/user/authenticate", "", map[string]any{
+		"Properties":   map[string]string{"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": "d=" + accessToken},
 		"RelyingParty": "http://auth.xboxlive.com",
 		"TokenType":    "JWT",
 	}, &user)
 	if err != nil {
-		return accounts.Account{}, err
+		return GameSession{}, err
 	}
 	userHash, err := user.hash()
 	if err != nil {
-		return accounts.Account{}, err
+		return GameSession{}, err
 	}
 
 	var xsts xboxToken
-	err = c.request(ctx, "Xbox authorization", "https://xsts.auth.xboxlive.com/xsts/authorize", "", map[string]any{
+	err = c.request(ctx, xboxAuthorization, "https://xsts.auth.xboxlive.com/xsts/authorize", "", map[string]any{
 		"Properties":   map[string]any{"SandboxId": "RETAIL", "UserTokens": []string{user.Token}},
 		"RelyingParty": "rp://api.minecraftservices.com/",
 		"TokenType":    "JWT",
 	}, &xsts)
 	if err != nil {
-		return accounts.Account{}, err
+		return GameSession{}, err
 	}
 	if hash, err := xsts.hash(); err != nil || hash != userHash {
-		return accounts.Account{}, errors.New("the Xbox identity did not match the sign-in")
+		return GameSession{}, errors.New("the Xbox identity did not match the sign-in")
 	}
 
 	var minecraft struct {
@@ -68,21 +86,24 @@ func (c Client) MinecraftAccount(ctx context.Context, token *oauth2.Token) (acco
 		"identityToken": "XBL3.0 x=" + userHash + ";" + xsts.Token,
 	}, &minecraft)
 	if err != nil {
-		return accounts.Account{}, err
+		return GameSession{}, err
 	}
 	if minecraft.AccessToken == "" {
-		return accounts.Account{}, errors.New("incomplete session returned by Minecraft")
+		return GameSession{}, errors.New("incomplete session returned by Minecraft")
 	}
 
 	var entitlements struct {
-		Items []json.RawMessage
+		Items []struct{ Name string }
 	}
 	err = c.request(ctx, "Minecraft ownership", "https://api.minecraftservices.com/entitlements/mcstore", minecraft.AccessToken, nil, &entitlements)
 	if err != nil {
-		return accounts.Account{}, err
+		return GameSession{}, err
 	}
-	if len(entitlements.Items) == 0 {
-		return accounts.Account{}, errors.New("this Microsoft account has no Minecraft entitlement")
+	if entitlements.Items == nil {
+		return GameSession{}, errors.New("entitlement response from Minecraft did not include items")
+	}
+	if !slices.ContainsFunc(entitlements.Items, func(item struct{ Name string }) bool { return item.Name == "game_minecraft" }) {
+		return GameSession{}, failSignIn("We couldn't verify Minecraft: Java Edition access for this account", "Sign in with the Microsoft account that has access to Java Edition")
 	}
 
 	var profile struct {
@@ -90,9 +111,13 @@ func (c Client) MinecraftAccount(ctx context.Context, token *oauth2.Token) (acco
 	}
 	err = c.request(ctx, "Minecraft profile", "https://api.minecraftservices.com/minecraft/profile", minecraft.AccessToken, nil, &profile)
 	if err != nil {
-		return accounts.Account{}, err
+		return GameSession{}, err
 	}
-	return accounts.Microsoft(profile.ID, profile.Name, c.ClientID())
+	account, err := accounts.Microsoft(profile.ID, profile.Name, c.ClientID())
+	if err != nil {
+		return GameSession{}, err
+	}
+	return GameSession{Account: account, AccessToken: minecraft.AccessToken, XUID: xsts.DisplayClaims.XUI[0].XUID}, nil
 }
 
 func (c Client) request(ctx context.Context, stage, endpoint, bearer string, body any, result any) error {
@@ -117,23 +142,27 @@ func (c Client) request(ctx context.Context, stage, endpoint, bearer string, bod
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	if stage == "Xbox authentication" || stage == "Xbox authorization" {
+	isXbox := stage == xboxAuthentication || stage == xboxAuthorization
+	if isXbox {
 		req.Header.Set("x-xbl-contract-version", "1")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fmt.Errorf("%s: request failed", stage)
+		return requestFailure(ctx, stage, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: service returned HTTP %d", stage, resp.StatusCode)
+		if isXbox {
+			return xboxFailure(stage, resp.StatusCode, resp.Body)
+		}
+		return serviceFailure(stage, resp.StatusCode)
 	}
 	const limit = 512 << 10
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(data) > limit || json.Unmarshal(data, result) != nil {
+	if err != nil {
+		return requestFailure(ctx, stage, err)
+	}
+	if len(data) > limit || json.Unmarshal(data, result) != nil {
 		return fmt.Errorf("%s: invalid response", stage)
 	}
 	return nil

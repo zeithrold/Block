@@ -22,6 +22,7 @@ const locationHeader = "X-Authlib-Injector-API-Location"
 
 type Client struct {
 	root url.URL
+	name string
 	http *http.Client
 }
 
@@ -49,11 +50,14 @@ type PendingLogin struct {
 }
 
 func Discover(ctx context.Context, address string) (Client, error) {
-	httpClient := &http.Client{
+	return discover(ctx, address, newHTTPClient())
+}
+
+func newHTTPClient() *http.Client {
+	return &http.Client{
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return discover(ctx, address, httpClient)
 }
 
 func discover(ctx context.Context, address string, httpClient *http.Client) (Client, error) {
@@ -114,6 +118,7 @@ func discover(ctx context.Context, address string, httpClient *http.Client) (Cli
 		if metadata.Meta == nil || strings.TrimSpace(metadata.Meta.ServerName) == "" {
 			return Client{}, errors.New("the URL did not return Authlib API metadata")
 		}
+		client.name = strings.TrimSpace(metadata.Meta.ServerName)
 		if !strings.HasSuffix(client.root.Path, "/") {
 			client.root.Path += "/"
 			if client.root.RawPath != "" {
@@ -140,6 +145,10 @@ func httpsURL(address string) (*url.URL, error) {
 
 func (c Client) Root() string {
 	return c.root.String()
+}
+
+func (c Client) Name() string {
+	return c.name
 }
 
 func (c Client) Login(ctx context.Context, username, password string) (PendingLogin, error) {

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/zeithrold/block/internal/accounts"
 )
 
 const (
@@ -80,6 +82,9 @@ func TestDiscoveryLoginAndProfileBinding(t *testing.T) {
 	if server.Root() != "https://accounts.example.test/yggdrasil/" {
 		t.Fatalf("unexpected API root: %s", server.Root())
 	}
+	if server.Name() != "Fixture" {
+		t.Fatalf("unexpected Authlib server name: %q", server.Name())
+	}
 	pending, err := server.Login(t.Context(), "fixture-user", "fixture-password")
 	if err != nil || len(pending.Profiles()) != 2 {
 		t.Fatalf("login failed: %v", err)
@@ -132,5 +137,64 @@ func TestLoginDoesNotFollowRedirect(t *testing.T) {
 	_, err = server.Login(t.Context(), "fixture-user", "fixture-password")
 	if err == nil || requests != 2 {
 		t.Fatalf("unexpected result: %v after %d requests", err, requests)
+	}
+}
+
+func TestResumeValidExpiredAndMismatchedProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		profile string
+	}{
+		{name: "valid", status: http.StatusNoContent},
+		{name: "expired", status: http.StatusForbidden, profile: firstID},
+		{name: "different profile", status: http.StatusForbidden, profile: secondID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := httpsURL("https://example.test/api/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			account, err := accounts.Authlib(firstID, "Alex", root.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			const saved = `{"accessToken":"old","clientToken":"same"}`
+			calls := 0
+			client := Client{root: *root, http: testClient(func(req *http.Request) (*http.Response, error) {
+				calls++
+				var secret tokens
+				if err := json.NewDecoder(req.Body).Decode(&secret); err != nil || secret.Access != "old" || secret.Client != "same" {
+					t.Fatal("request did not use the stored credential")
+				}
+				switch req.URL.Path {
+				case "/api/authserver/validate":
+					return &http.Response{StatusCode: tc.status, Body: http.NoBody}, nil
+				case "/api/authserver/refresh":
+					content := fmt.Sprintf(`{"accessToken":"new","clientToken":"same","selectedProfile":{"id":%q,"name":"Alex"}}`, tc.profile)
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(content))}, nil
+				default:
+					t.Fatalf("unexpected URL %s", req.URL)
+					return nil, nil
+				}
+			})}
+			access, replacement, err := client.resume(t.Context(), account, saved)
+			switch tc.profile {
+			case "":
+				if err != nil || access != "old" || replacement != "" || calls != 1 {
+					t.Fatalf("valid credential was not reused: %v", err)
+				}
+			case firstID:
+				var rotated tokens
+				if err != nil || access != "new" || json.Unmarshal([]byte(replacement), &rotated) != nil ||
+					rotated.Access != "new" || rotated.Client != "same" || calls != 2 {
+					t.Fatalf("refresh did not rotate the credential: %v", err)
+				}
+			default:
+				if err == nil || access != "" || replacement != "" {
+					t.Fatal("refresh accepted a different profile")
+				}
+			}
+		})
 	}
 }

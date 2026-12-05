@@ -1,10 +1,10 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -14,48 +14,12 @@ import (
 
 	"github.com/zeithrold/block/internal/accounts"
 	"github.com/zeithrold/block/internal/buildconfig"
-	"github.com/zeithrold/block/internal/microsoft"
 )
 
 func newAuthCommand() *cobra.Command {
 	auth := &cobra.Command{Use: "auth", Short: "Manage Minecraft accounts"}
 	add := &cobra.Command{Use: "add", Short: "Add an account"}
-	var deviceCode bool
-	microsoftCmd := &cobra.Command{
-		Use: "microsoft", Short: "Authorize a Microsoft account", Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := microsoft.New(strings.TrimSpace(buildconfig.MicrosoftClientID))
-			if err != nil {
-				return err
-			}
-			store, err := accounts.Open()
-			if err != nil {
-				return err
-			}
-			if err := store.ProbeCredentials(); err != nil {
-				return err
-			}
-			token, err := client.Acquire(cmd.Context(), cmd.ErrOrStderr(), deviceCode)
-			if err != nil {
-				return err
-			}
-			var account accounts.Account
-			if err := withProgress(cmd, "Checking Minecraft account", func(ctx context.Context) error {
-				var err error
-				account, err = client.MinecraftAccount(ctx, token)
-				return err
-			}); err != nil {
-				return err
-			}
-			if err := store.Add(cmd.Context(), account, token.RefreshToken); err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), account.ID)
-			return err
-		},
-	}
-	microsoftCmd.Flags().BoolVar(&deviceCode, "device-code", false, "Authorize using a URL and a device code")
-	add.AddCommand(microsoftCmd, newAuthlibCommand(), &cobra.Command{
+	add.AddCommand(newMicrosoftCommand(), newAuthlibCommand(), &cobra.Command{
 		Use: "offline <name>", Short: "Add a local offline player", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			account, err := accounts.Offline(args[0])
@@ -69,8 +33,7 @@ func newAuthCommand() *cobra.Command {
 			if err := store.Add(cmd.Context(), account, ""); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), account.ID)
-			return err
+			return printSuccess(cmd.ErrOrStderr(), fmt.Sprintf("Added offline account %s.", account.Name))
 		},
 	})
 	auth.AddCommand(add, newAuthQuery("list"), newAuthQuery("status"), newAuthUse(), newAuthRemove())
@@ -115,6 +78,11 @@ func newAuthQuery(name string) *cobra.Command {
 					_, err := fmt.Fprintln(out, "No default account.")
 					return err
 				}
+				if _, ok := terminalFile(out); ok {
+					return printTable(out, []string{"ACCOUNT", "SOURCE", "CREDENTIALS"}, [][]string{
+						{accountLabel(*status.Account), providerLabel(status.Account.Provider), credentialLabel(status.State)},
+					})
+				}
 				_, err := fmt.Fprintf(out, "%s (%s): %s\n", accountLabel(*status.Account), status.Account.ID, status.State)
 				return err
 			}
@@ -124,6 +92,9 @@ func newAuthQuery(name string) *cobra.Command {
 			if len(state.Accounts) == 0 {
 				_, err := fmt.Fprintln(out, "No saved accounts.")
 				return err
+			}
+			if _, ok := terminalFile(out); ok {
+				return printAccountTable(out, state)
 			}
 			for _, account := range state.Accounts {
 				marker := " "
@@ -139,6 +110,22 @@ func newAuthQuery(name string) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Write JSON to standard output")
 	return cmd
+}
+
+func printAccountTable(out io.Writer, state accounts.State) error {
+	rows := make([][]string, 0, len(state.Accounts))
+	for _, account := range state.Accounts {
+		provider := account.Server
+		if provider == "" {
+			provider = "—"
+		}
+		marker := ""
+		if account.ID == state.DefaultID {
+			marker = "Yes"
+		}
+		rows = append(rows, []string{account.Name, providerLabel(account.Provider), provider, marker})
+	}
+	return printTable(out, []string{"PLAYER", "SOURCE", "PROVIDER", "DEFAULT"}, rows)
 }
 
 func newAuthUse() *cobra.Command {
@@ -235,4 +222,36 @@ func accountLabel(account accounts.Account) string {
 		return fmt.Sprintf("%s @ %s", account.Name, account.Server)
 	}
 	return account.Name
+}
+
+func providerLabel(provider string) string {
+	switch provider {
+	case "microsoft":
+		return "Microsoft"
+	case "authlib":
+		return "Authlib"
+	case "offline":
+		return "Offline"
+	default:
+		return provider
+	}
+}
+
+func credentialLabel(state string) string {
+	switch state {
+	case "credentials_saved":
+		return "Saved locally"
+	case "credentials_missing":
+		return "Missing"
+	case "credential_store_unavailable":
+		return "Credential store unavailable"
+	case "client_id_missing":
+		return "Client ID missing"
+	case "reauthentication_required":
+		return "Sign-in required"
+	case "offline":
+		return "Offline account"
+	default:
+		return state
+	}
 }

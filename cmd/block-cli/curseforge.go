@@ -34,8 +34,20 @@ func newCurseForgeCommand() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(projects)
 			}
+			out := cmd.OutOrStdout()
+			if _, ok := terminalFile(out); ok {
+				if len(projects) == 0 {
+					_, err := fmt.Fprintln(out, "No CurseForge projects found.")
+					return err
+				}
+				rows := make([][]string, 0, len(projects))
+				for _, project := range projects {
+					rows = append(rows, []string{strconv.FormatInt(project.ID, 10), project.Name, project.Slug})
+				}
+				return printTable(out, []string{"PROJECT ID", "PROJECT", "SLUG"}, rows)
+			}
 			for _, project := range projects {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%d\t%s\t%s\n", project.ID, project.Slug, project.Name); err != nil {
+				if _, err := fmt.Fprintf(out, "%d\t%s\t%s\n", project.ID, project.Slug, project.Name); err != nil {
 					return err
 				}
 			}

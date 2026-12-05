@@ -129,3 +129,38 @@ func TestAuthlibAccountsUseServerScopedCredentials(t *testing.T) {
 		t.Fatal("removal changed the wrong credential")
 	}
 }
+
+func TestRefreshCredentialUpdatesOnlyKeyring(t *testing.T) {
+	keys := memoryKeyring{}
+	store := Store{path: filepath.Join(t.TempDir(), "accounts.json"), keyring: keys}
+	account, err := Microsoft("00112233445566778899aabbccddeeff", "Alex", "app-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), account, "saved"); err != nil {
+		t.Fatal(err)
+	}
+	access, err := store.RefreshCredential(t.Context(), account, func(saved string) (string, string, error) {
+		if saved != "saved" {
+			t.Fatal("received the wrong stored credential")
+		}
+		return "access", "replacement", nil
+	})
+	if err != nil || access != "access" || keys[account.ID] != "replacement" {
+		t.Fatalf("credential rotation failed: %v", err)
+	}
+	data, err := os.ReadFile(store.path)
+	if err != nil || strings.Contains(string(data), "replacement") {
+		t.Fatalf("account file should not contain credentials: %v", err)
+	}
+	if _, err := store.Remove(t.Context(), account.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.RefreshCredential(t.Context(), account, func(string) (string, string, error) {
+		t.Fatal("a deleted account must not be refreshed")
+		return "", "", nil
+	})
+	if err == nil {
+		t.Fatal("expected a deleted account error")
+	}
+}

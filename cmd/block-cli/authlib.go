@@ -31,14 +31,21 @@ func newAuthlibCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			serverName := strings.TrimSpace(terminalCell(server.Name()))
+			if serverName == "" {
+				serverName = "Authlib"
+			}
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Signing in to %s (%s)\n", serverName, server.Root()); err != nil {
+				return err
+			}
 			var username, password string
-			login := huh.NewInput().Title("Authlib username").Description("Credentials will be sent to " + server.Root()).Value(&username)
-			secret := huh.NewInput().Title("Authlib password").EchoMode(huh.EchoModePassword).Value(&password)
+			login := huh.NewInput().Title("Username for " + serverName).Value(&username)
+			secret := huh.NewInput().Title("Password for " + serverName).EchoMode(huh.EchoModePassword).Value(&password)
 			if err := authlibForm(cmd, login, secret); err != nil {
 				return err
 			}
 			var pending authlib.PendingLogin
-			err = withProgress(cmd, "Signing in to Authlib", func(ctx context.Context) error {
+			err = withProgress(cmd, "Verifying credentials", func(ctx context.Context) error {
 				var err error
 				pending, err = server.Login(ctx, strings.TrimSpace(username), password)
 				return err
@@ -49,11 +56,19 @@ func newAuthlibCommand() *cobra.Command {
 			profiles := pending.Profiles()
 			id := profiles[0].ID
 			if len(profiles) > 1 {
+				nameCounts := make(map[string]int, len(profiles))
+				for _, profile := range profiles {
+					nameCounts[strings.ToLower(profile.Name)]++
+				}
 				options := make([]huh.Option[string], 0, len(profiles))
 				for _, profile := range profiles {
-					options = append(options, huh.NewOption(profile.Name+" ("+profile.ID+")", profile.ID))
+					label := profile.Name
+					if nameCounts[strings.ToLower(profile.Name)] > 1 {
+						label += " (" + profile.ID + ")"
+					}
+					options = append(options, huh.NewOption(label, profile.ID))
 				}
-				field := huh.NewSelect[string]().Title("Minecraft profile").Options(options...).Value(&id)
+				field := huh.NewSelect[string]().Title("Choose your Minecraft profile").Options(options...).Value(&id)
 				if err := authlibForm(cmd, field); err != nil {
 					return err
 				}
@@ -71,8 +86,7 @@ func newAuthlibCommand() *cobra.Command {
 			if err := store.Add(cmd.Context(), account, credential); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), account.ID)
-			return err
+			return printSuccess(cmd.ErrOrStderr(), fmt.Sprintf("Signed in as %s.", account.Name))
 		},
 	}
 }

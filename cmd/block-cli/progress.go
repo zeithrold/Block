@@ -17,6 +17,7 @@ type progressModel struct {
 	spinner  spinner.Model
 	complete tea.Cmd
 	result   error
+	finished bool
 }
 
 func (m progressModel) Init() tea.Cmd {
@@ -26,10 +27,12 @@ func (m progressModel) Init() tea.Cmd {
 func (m progressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case progressResult:
+		m.finished = true
 		m.result = msg.err
 		return m, tea.Quit
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" || msg.String() == "esc" {
+			m.finished = true
 			m.result = context.Canceled
 			return m, tea.Quit
 		}
@@ -42,6 +45,9 @@ func (m progressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m progressModel) View() tea.View {
+	if m.finished {
+		return tea.NewView("")
+	}
 	return tea.NewView(m.spinner.View() + " " + m.message + "\n")
 }
 
@@ -56,7 +62,7 @@ func withProgress(cmd *cobra.Command, message string, work func(context.Context)
 	defer cancel()
 	model := progressModel{
 		message:  message,
-		spinner:  spinner.New(),
+		spinner:  spinner.New(spinner.WithSpinner(spinner.Dot)),
 		complete: func() tea.Msg { return progressResult{err: work(ctx)} },
 	}
 	result, err := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.ErrOrStderr())).Run()

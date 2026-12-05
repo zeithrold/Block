@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/zeithrold/block/internal/config"
 	"github.com/zeithrold/block/internal/credential"
 )
 
@@ -40,11 +41,11 @@ type Store struct {
 }
 
 func Open() (Store, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := config.UserDir()
 	if err != nil {
-		return Store{}, fmt.Errorf("find account directory: %w", err)
+		return Store{}, err
 	}
-	return Store{path: filepath.Join(dir, "block", "accounts.json"), keyring: credential.Keyring{}}, nil
+	return Store{path: filepath.Join(dir, "accounts.json"), keyring: credential.Keyring{}}, nil
 }
 
 func Offline(name string) (Account, error) {
@@ -105,7 +106,7 @@ func (s State) Lookup(selector string) (Account, error) {
 	case 1:
 		return matches[0], nil
 	default:
-		return Account{}, fmt.Errorf("account %q is ambiguous; use the account ID from block-cli auth list", selector)
+		return Account{}, fmt.Errorf("account %q is ambiguous; use the account ID from block-cli auth list --json", selector)
 	}
 }
 
@@ -193,6 +194,31 @@ func (s Store) Remove(ctx context.Context, selector string) (Account, error) {
 		return s.write(state)
 	})
 	return account, err
+}
+
+// RefreshCredential serializes use of saved credentials with sign-in, removal and other launches.
+func (s Store) RefreshCredential(ctx context.Context, account Account, refresh func(string) (access, replacement string, err error)) (string, error) {
+	var access string
+	err := s.withLock(ctx, func(state State) error {
+		current, err := state.Lookup(account.ID)
+		if err != nil || current != account {
+			return errors.New("the account changed while preparing to launch; select the account again")
+		}
+		secret, err := s.keyring.Get(account.ID)
+		if err != nil {
+			return err
+		}
+		var replacement string
+		access, replacement, err = refresh(secret)
+		if err != nil || replacement == "" || replacement == secret {
+			return err
+		}
+		return s.setCredential(account.ID, replacement)
+	})
+	if err != nil {
+		return "", err
+	}
+	return access, nil
 }
 
 func (s Store) ProbeCredentials() error {

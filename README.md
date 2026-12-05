@@ -30,7 +30,7 @@ block-cli auth status [--json]
 block-cli auth remove <account> [--yes]
 ```
 
-An account selector can be the ID from `auth list` or an unambiguous name.
+An account selector can be an unambiguous name or the ID from `auth list --json`.
 The first added account becomes the default. Removing the default clears the
 selection. Without an argument, `auth use` opens a picker on an interactive
 terminal. `auth status` reports local credential state.
@@ -47,6 +47,91 @@ Accounts from different API roots have distinct IDs. The system credential
 store uses the service `block.credential` for Microsoft and Authlib. Authlib
 passwords are used for sign-in and the saved credentials contain the two
 Yggdrasil session tokens.
+
+## Launch installed Minecraft versions
+
+Run Block from the directory that contains the Minecraft installation.
+
+```text
+my-game/
+├── block.toml
+└── .minecraft/
+    ├── assets/
+    ├── libraries/
+    └── versions/
+        └── 1.21.1/
+            ├── 1.21.1.jar
+            └── 1.21.1.json
+```
+
+```console
+block-cli java add temurin-21 /absolute/path/to/bin/java
+block-cli java list
+block-cli java use temurin-21
+block-cli auth add offline Alex
+block-cli versions list
+block-cli launch 1.21.1 --dry-run
+block-cli launch 1.21.1
+```
+
+Use `--java <name>` or `--account <name>` to choose a registered Java runtime or
+saved account for one launch. With no `--account` flag, Block uses the account
+selected by `auth use`.
+The dry run checks local files and can run without a saved account. If a version
+is missing files, complete the installation before starting it.
+
+### Workspace settings
+
+```toml
+schema_version = 1
+
+[launch]
+data_mode = "shared"
+
+[java]
+# runtime = "temurin-21"
+# max_heap_mib = 4096
+jvm_args = []
+```
+
+The default `shared` mode uses `.minecraft/` as the game directory. In
+`isolated` mode the game runs in `.minecraft/versions/<version-id>/`. Libraries
+and assets are shared within the Minecraft installation. Switching modes changes
+which directory the next launch uses. Existing saves stay where they were
+created.
+
+To launch with an Authlib account, obtain the authlib-injector JAR and add its
+path to the workspace config. Relative paths are resolved from the directory
+containing `block.toml`.
+
+```toml
+[authlib]
+injector = "tools/authlib-injector.jar"
+```
+
+### Java registry
+
+Block maintains `config.toml` next to `accounts.json` in the user config
+directory. On Windows this is `%APPDATA%/block`, on macOS it is
+`~/Library/Application Support/block`, and on Linux it is
+`${XDG_CONFIG_HOME:-$HOME/.config}/block`.
+
+```toml
+schema_version = 1
+
+[java.runtimes.temurin-21]
+executable = "/absolute/path/to/bin/java"
+
+[java.defaults]
+"21" = "temurin-21"
+```
+
+Block checks the Java major version in the Minecraft metadata. If a legacy
+manifest uses `minecraftArguments` and omits the Java version, it assumes Java
+8. Selection checks `--java`, then `java.runtime`, then the registered default
+for the required major version, then a single compatible entry. The Java
+architecture must match the Block binary. Use
+`block-cli java remove <name>` to remove a registry entry.
 
 ## CurseForge
 

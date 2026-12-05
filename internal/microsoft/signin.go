@@ -61,6 +61,15 @@ func (c Client) ClientID() string {
 	return c.oauth.ClientID
 }
 
+func (c Client) Refresh(ctx context.Context, renewal string) (string, string, error) {
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.http)
+	token, err := c.oauth.TokenSource(ctx, &oauth2.Token{RefreshToken: renewal}).Token()
+	if err != nil {
+		return "", "", oauthError(ctx, "Microsoft session refresh", err)
+	}
+	return token.AccessToken, token.RefreshToken, nil
+}
+
 func (c Client) Acquire(ctx context.Context, out io.Writer, deviceCode bool) (*oauth2.Token, error) {
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.http)
 	if deviceCode {
@@ -72,7 +81,7 @@ func (c Client) Acquire(ctx context.Context, out io.Writer, deviceCode bool) (*o
 func (c Client) device(ctx context.Context, out io.Writer) (*oauth2.Token, error) {
 	device, err := c.oauth.DeviceAuth(ctx)
 	if err != nil {
-		return nil, oauthError(ctx, "request device code", err)
+		return nil, oauthError(ctx, "Microsoft device-code request", err)
 	}
 	uri, err := url.Parse(device.VerificationURI)
 	if err != nil || uri.Scheme != "https" || uri.User != nil ||
@@ -90,7 +99,7 @@ func (c Client) device(ctx context.Context, out io.Writer) (*oauth2.Token, error
 	}
 	token, err := c.oauth.DeviceAccessToken(ctx, device)
 	if err != nil {
-		return nil, oauthError(ctx, "complete device sign-in", err)
+		return nil, oauthError(ctx, "Microsoft device sign-in", err)
 	}
 	return token, nil
 }
@@ -105,7 +114,7 @@ func (c Client) callback(ctx context.Context, out io.Writer) (*oauth2.Token, err
 	defer cancel()
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
 	if err != nil {
-		return nil, errors.New("could not start the browser callback; try --device-code")
+		return nil, failSignIn("could not start the local browser callback", "Run block-cli auth add microsoft --device-code")
 	}
 	defer func() { _ = listener.Close() }()
 	address, ok := listener.Addr().(*net.TCPAddr)
@@ -150,11 +159,13 @@ func (c Client) callback(ctx context.Context, out io.Writer) (*oauth2.Token, err
 		close(serverStopped)
 	}()
 	authURL := c.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("prompt", "select_account"))
-	if err := c.openBrowser(authURL); err != nil {
-		return nil, errors.New("could not open the browser; try --device-code")
-	}
-	if _, err := fmt.Fprintln(out, "Complete Microsoft sign-in in the browser. Press Ctrl+C to cancel."); err != nil {
+	if _, err := fmt.Fprintf(out, "Complete Microsoft sign-in in the browser. Press Ctrl+C to cancel.\n  %s\n", authURL); err != nil {
 		return nil, err
+	}
+	if err := c.openBrowser(authURL); err != nil {
+		if _, err := fmt.Fprintln(out, "Could not open the browser automatically. Open the link above manually."); err != nil {
+			return nil, err
+		}
 	}
 	select {
 	case <-ctx.Done():
@@ -167,7 +178,7 @@ func (c Client) callback(ctx context.Context, out io.Writer) (*oauth2.Token, err
 		}
 		token, err := c.oauth.Exchange(ctx, result.code, oauth2.VerifierOption(verifier))
 		if err != nil {
-			return nil, oauthError(ctx, "exchange authorization code", err)
+			return nil, oauthError(ctx, "Microsoft code exchange", err)
 		}
 		return token, nil
 	}
@@ -175,21 +186,25 @@ func (c Client) callback(ctx context.Context, out io.Writer) (*oauth2.Token, err
 
 func oauthError(ctx context.Context, operation string, err error) error {
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return requestFailure(ctx, operation, err)
 	}
 	var oauthErr *oauth2.RetrieveError
 	if errors.As(err, &oauthErr) {
 		switch oauthErr.ErrorCode {
 		case "invalid_client", "unauthorized_client":
-			return fmt.Errorf("%s: Microsoft rejected this app registration", operation)
+			return failSignIn(operation+": Microsoft rejected this app registration", "Check the Microsoft app registration used by this build")
 		case "access_denied", "authorization_declined":
-			return errors.New("sign-in with Microsoft was declined")
+			return failSignIn("sign-in with Microsoft was declined", "Start sign-in again and approve the request in the browser")
 		case "expired_token", "invalid_grant":
-			return fmt.Errorf("%s: authorization expired or is invalid; start sign-in again", operation)
+			return failSignIn(operation+": authorization expired or is invalid", "Start sign-in again to get a new authorization link or device code")
 		}
 		if oauthErr.Response != nil {
-			return fmt.Errorf("%s: Microsoft returned HTTP %d", operation, oauthErr.Response.StatusCode)
+			return serviceFailure(operation, oauthErr.Response.StatusCode)
 		}
 	}
-	return fmt.Errorf("%s: Microsoft sign-in request failed", operation)
+	var networkErr net.Error
+	if errors.As(err, &networkErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return requestFailure(ctx, operation, err)
+	}
+	return fmt.Errorf("%s: sign-in request failed", operation)
 }
