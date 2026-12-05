@@ -17,6 +17,7 @@ type version struct {
 	id          string
 	manifest    Manifest
 	clientJarID string
+	baseID      string
 }
 
 func (m Manifest) JavaMajor() int {
@@ -140,6 +141,10 @@ func (w Workspace) resolveVersion(id string) (version, error) {
 		return version{}, fmt.Errorf("open %s: %w", w.root, err)
 	}
 	defer func() { _ = root.Close() }()
+	return resolveVersion(root, id)
+}
+
+func resolveVersion(root *os.Root, id string) (version, error) {
 	var chain []Manifest
 	seen := make(map[string]bool)
 	for next := id; next != ""; {
@@ -158,7 +163,8 @@ func (w Workspace) resolveVersion(id string) (version, error) {
 		return version{}, errors.New("provide a Minecraft version ID")
 	}
 
-	v := version{id: id, clientJarID: chain[len(chain)-1].ID}
+	baseID := chain[len(chain)-1].ID
+	v := version{id: id, clientJarID: baseID, baseID: baseID}
 	for i := len(chain) - 1; i >= 0; i-- {
 		m := chain[i]
 		switch {

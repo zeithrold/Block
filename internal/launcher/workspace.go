@@ -54,11 +54,11 @@ func (w Workspace) readSettings() (settings, error) {
 	return data, nil
 }
 
-func (w Workspace) gameDir(id, mode string) string {
+func gameDirectory(id, mode string) string {
 	if mode == "isolated" {
-		return filepath.Join(w.root, "versions", id)
+		return filepath.Join("versions", id)
 	}
-	return w.root
+	return "."
 }
 
 func (w Workspace) Root() string {

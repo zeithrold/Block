@@ -102,6 +102,40 @@ with `--files-dir`. Block uses the file size and hashes to match downloads,
 including renamed browser copies. Verified files are cached
 for retries, and the version is published once all required files are ready.
 
+## List game content
+
+In isolated mode, use `--game` with a local name from `block-cli versions list`.
+
+```console
+block-cli game mods list --game modded
+block-cli game mods list --game modded --details
+block-cli game mods show sodium --game modded
+block-cli game resourcepacks list --game modded
+block-cli game shaderpacks list --game modded
+```
+
+The lists follow `launch.data_mode` in `block.toml`. In shared mode,
+`block-cli game mods list` and the other list commands read `.minecraft/`
+with `--game` omitted. Isolated mode reads `.minecraft/versions/<version-id>/`.
+The mod list reads Fabric, Forge, NeoForge and legacy Forge metadata from local
+JARs. `--details` adds mod IDs and JAR filenames. Use `show` with an ID or exact
+filename to see the description and required dependencies. `.jar.disabled`
+files are marked `Disabled`. With `--game`, confirmed loader or version
+mismatches appear as `Incompatible (reason)`. `Present` means the file was found.
+
+Resource and shader packs list ZIP files and unpacked packs. Resource pack
+descriptions come from `pack.mcmeta`, and `SELECTED` reflects the last saved
+`options.txt`.
+With `--game`, `COMPATIBILITY` compares the pack metadata against the local
+Minecraft client. Without a target game or readable format metadata, it
+shows `Unknown`.
+
+The shader pack list shows the global shader switch above the table and marks
+the saved pack selection in `SELECTED`. Both come from the last saved Iris,
+Oculus, or OptiFine configuration.
+When available, `REQUIRES` shows declared Iris features or OptiFine builds,
+and `DESCRIPTION` shows the description from an optional `pack.mcmeta`.
+
 ## Launch installed Minecraft versions
 
 Run Block from the directory that contains the Minecraft installation.

@@ -13,8 +13,13 @@ import (
 )
 
 func newGameCommand() *cobra.Command {
-	game := &cobra.Command{Use: "game", Short: "Create and import Minecraft games"}
-	game.AddCommand(newGameCreateCommand(), newGameImportCommand())
+	game := &cobra.Command{Use: "game", Short: "Create, import, and inspect Minecraft games"}
+	game.AddCommand(
+		newGameCreateCommand(), newGameImportCommand(),
+		newGameContentCommand(launcher.Mods, "mods"),
+		newGameContentCommand(launcher.ResourcePacks, "resource packs"),
+		newGameContentCommand(launcher.ShaderPacks, "shader packs"),
+	)
 	return game
 }
 

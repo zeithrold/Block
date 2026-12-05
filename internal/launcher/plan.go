@@ -61,7 +61,7 @@ func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runt
 	}
 	defer func() { _ = root.Close() }()
 	p := Plan{
-		Version: v.id, GameDir: w.gameDir(v.id, settings.Launch.DataMode),
+		Version: v.id, GameDir: filepath.Join(w.root, gameDirectory(v.id, settings.Launch.DataMode)),
 		Java: java, workspace: w, settings: settings, mainClass: v.manifest.MainClass,
 	}
 	versionDir := filepath.Join("versions", v.id)
