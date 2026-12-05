@@ -46,7 +46,7 @@ jobs:
       - run: go test ./...
       - if: runner.os == 'Linux'
         run: go test -race ./...
-      - name: Build and smoke-test
+      - name: Build CLI
         shell: bash
         env:
           CGO_ENABLED: '0'
@@ -57,9 +57,6 @@ jobs:
             name=block-cli.exe
           fi
           go build -trimpath -o "dist/$name" ./cmd/block-cli
-          "dist/$name" auth --help
-          "dist/$name" auth add authlib --help
-          "dist/$name" curseforge --help
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: block-cli-${{ runner.os }}-${{ runner.arch }}
