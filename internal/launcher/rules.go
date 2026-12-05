@@ -9,13 +9,13 @@ import (
 )
 
 type rule struct {
-	Action string
+	Action string `json:"action"`
 	OS     struct {
-		Name    string
-		Arch    string
-		Version string
-	}
-	Features map[string]bool
+		Name    string `json:"name,omitempty"`
+		Arch    string `json:"arch,omitempty"`
+		Version string `json:"version,omitempty"`
+	} `json:"os,omitzero"`
+	Features map[string]bool `json:"features,omitempty"`
 }
 
 type platform struct {

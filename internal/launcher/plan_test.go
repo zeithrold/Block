@@ -41,7 +41,7 @@ func TestResolveAndPlanInheritedVersion(t *testing.T) {
 		t.Fatalf("discovery: %v, %v", found, err)
 	}
 	v, err := w.resolveVersion("child")
-	if err != nil || v.javaMajor() != 21 {
+	if err != nil || v.manifest.JavaMajor() != 21 {
 		t.Fatalf("resolve: %+v, %v", v, err)
 	}
 	settings, err := w.readSettings()
@@ -49,7 +49,7 @@ func TestResolveAndPlanInheritedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.Launch.DataMode = "isolated"
-	p, err := w.buildPlan(v, settings, javaruntime.Runtime{Arch: runtime.GOARCH})
+	p, err := w.buildPlan(v, settings, javaruntime.Runtime{Arch: runtime.GOARCH}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

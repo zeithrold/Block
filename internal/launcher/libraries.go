@@ -7,20 +7,26 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
-type library struct {
-	Name      string
-	Rules     []rule
+type Library struct {
+	Name      string `json:"name"`
+	URL       string `json:"url,omitempty"`
+	Rules     []rule `json:"rules,omitempty"`
 	Downloads struct {
-		Artifact    *download
-		Classifiers map[string]download
-	}
-	Natives map[string]string
+		Artifact    *Artifact           `json:"artifact,omitempty"`
+		Classifiers map[string]Artifact `json:"classifiers,omitempty"`
+	} `json:"downloads"`
+	Natives map[string]string `json:"natives,omitempty"`
 	Extract struct {
-		Exclude []string
-	}
+		Exclude []string `json:"exclude,omitempty"`
+	} `json:"extract"`
+}
+
+func (l Library) HasMainArtifact() bool {
+	return l.Downloads.Artifact != nil || len(l.Natives) == 0 || l.Downloads.Classifiers == nil
 }
 
 type nativeArchive struct {
@@ -28,7 +34,7 @@ type nativeArchive struct {
 	Exclude []string
 }
 
-func (p *Plan) libraries(root *os.Root, libraries []library, platform platform, client string) (string, error) {
+func (p *Plan) libraries(root *os.Root, libraries []Library, platform platform, client string) (string, error) {
 	var paths []string
 	seen := make(map[string]bool)
 	selected := make(map[string]bool)
@@ -42,8 +48,8 @@ func (p *Plan) libraries(root *os.Root, libraries []library, platform platform, 
 			continue
 		}
 		selected[key] = true
-		if lib.Downloads.Artifact != nil || len(lib.Natives) == 0 || lib.Downloads.Classifiers == nil {
-			entry := download{}
+		if lib.HasMainArtifact() {
+			entry := Artifact{}
 			if lib.Downloads.Artifact != nil {
 				entry = *lib.Downloads.Artifact
 			}
@@ -70,11 +76,19 @@ func (p *Plan) libraries(root *os.Root, libraries []library, platform platform, 
 	return strings.Join(paths, string(os.PathListSeparator)), nil
 }
 
-func (p *Plan) libraryPath(root *os.Root, name, classifier string, entry download) (string, error) {
+func (p *Plan) libraryPath(root *os.Root, name, classifier string, entry Artifact) (string, error) {
+	relative, err := LibraryPath(name, classifier, entry)
+	if err != nil {
+		return "", err
+	}
+	return relative, p.needFile(root, relative)
+}
+
+func LibraryPath(name, classifier string, entry Artifact) (string, error) {
 	relative := entry.Path
 	if relative == "" {
 		var err error
-		relative, err = mavenPath(name, classifier)
+		relative, err = MavenPath(name, classifier)
 		if err != nil {
 			return "", err
 		}
@@ -82,8 +96,7 @@ func (p *Plan) libraryPath(root *os.Root, name, classifier string, entry downloa
 	if !fs.ValidPath(relative) || relative == "." || strings.ContainsAny(relative, "\\:") {
 		return "", fmt.Errorf("invalid path %q for library %s", relative, name)
 	}
-	relative = filepath.Join("libraries", filepath.FromSlash(relative))
-	return relative, p.needFile(root, relative)
+	return filepath.Join("libraries", filepath.FromSlash(relative)), nil
 }
 
 func libraryKey(name string) string {
@@ -98,7 +111,7 @@ func libraryKey(name string) string {
 	return strings.Join(append(parts[:2:2], parts[3:]...), ":") + "@" + extension
 }
 
-func mavenPath(name, classifier string) (string, error) {
+func MavenPath(name, classifier string) (string, error) {
 	coordinates, extension, _ := strings.Cut(name, "@")
 	if extension == "" {
 		extension = "jar"
@@ -132,3 +145,66 @@ func mavenPath(name, classifier string) (string, error) {
 }
 
 var mavenPart = regexp.MustCompile(`^[A-Za-z0-9_.+-]+$`)
+
+// InstallArtifacts prepares the host's candidates, including libraries with
+// JVM-specific architecture or OS-version rules that launch evaluates later.
+func (l Library) InstallArtifacts(defaultRepository string) ([]Artifact, error) {
+	current := runtime.GOOS
+	if current == "darwin" {
+		current = "osx"
+	}
+	if len(l.Rules) > 0 {
+		match := false
+		for _, rule := range l.Rules {
+			if rule.Action == "allow" && (rule.OS.Name == "" || rule.OS.Name == current) && featuresMatch(rule.Features) {
+				match = true
+			}
+		}
+		if !match {
+			return nil, nil
+		}
+	}
+	var files []Artifact
+	add := func(classifier string, file Artifact) error {
+		local, err := LibraryPath(l.Name, classifier, file)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel("libraries", local)
+		if err != nil {
+			return err
+		}
+		if file.URL == "" {
+			repo := l.URL
+			if repo == "" {
+				repo = defaultRepository
+			}
+			if repo != "" {
+				file.URL = strings.TrimRight(repo, "/") + "/" + filepath.ToSlash(rel)
+			}
+		}
+		file.Path = local
+		files = append(files, file)
+		return nil
+	}
+	if l.HasMainArtifact() {
+		file := Artifact{}
+		if l.Downloads.Artifact != nil {
+			file = *l.Downloads.Artifact
+		}
+		if err := add("", file); err != nil {
+			return nil, err
+		}
+	}
+	if native := l.Natives[current]; native != "" {
+		bits := "64"
+		if runtime.GOARCH == "386" || runtime.GOARCH == "arm" {
+			bits = "32"
+		}
+		native = strings.ReplaceAll(native, "${arch}", bits)
+		if err := add(native, l.Downloads.Classifiers[native]); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}

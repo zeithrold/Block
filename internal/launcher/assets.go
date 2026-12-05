@@ -29,7 +29,7 @@ func (p *Plan) assetPaths(root *os.Root, indexID, assetsRoot string) (string, er
 	if indexID == "" {
 		return assetsRoot, nil
 	}
-	if !validID(indexID) {
+	if !ValidVersionID(indexID) {
 		return "", fmt.Errorf("invalid asset index ID %q", indexID)
 	}
 	relative := filepath.Join("assets", "indexes", indexID+".json")

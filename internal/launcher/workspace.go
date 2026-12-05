@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -58,4 +59,26 @@ func (w Workspace) gameDir(id, mode string) string {
 		return filepath.Join(w.root, "versions", id)
 	}
 	return w.root
+}
+
+func (w Workspace) Root() string {
+	return w.root
+}
+
+func (w Workspace) CheckModIsolation() error {
+	settings, err := w.readSettings()
+	if err != nil {
+		return err
+	}
+	return w.checkManagedMod(settings, "OptiFine.jar")
+}
+
+func (w Workspace) checkManagedMod(settings settings, mod string) error {
+	if !ValidVersionID(mod) {
+		return fmt.Errorf("invalid OptiFine file name %q", mod)
+	}
+	if settings.Launch.DataMode != "isolated" {
+		return errors.New("OptiFine as a Mod requires isolated game data. Set launch.data_mode to isolated in block.toml")
+	}
+	return nil
 }

@@ -23,6 +23,16 @@ type argument struct {
 	Values []string
 }
 
+func (a argument) MarshalJSON() ([]byte, error) {
+	if len(a.Rules) == 0 && len(a.Values) == 1 {
+		return json.Marshal(a.Values[0])
+	}
+	return json.Marshal(struct {
+		Rules []rule   `json:"rules"`
+		Value []string `json:"value"`
+	}{a.Rules, a.Values})
+}
+
 func (a *argument) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '"' {
 		var value string
@@ -54,7 +64,7 @@ func (a *argument) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(entry.Value, &a.Values)
 }
 
-func (p *Plan) arguments(root *os.Root, m manifest, platform platform) error {
+func (p *Plan) arguments(root *os.Root, m Manifest, platform platform) error {
 	manifestJVM, err := expandRules(m.Arguments.JVM, platform)
 	if err != nil {
 		return err
@@ -69,7 +79,7 @@ func (p *Plan) arguments(root *os.Root, m manifest, platform platform) error {
 	p.jvm = append(p.jvm, manifestJVM...)
 	logging := m.Logging.Client
 	if logging.Argument != "" {
-		if !validID(logging.File.ID) {
+		if !ValidVersionID(logging.File.ID) {
 			return fmt.Errorf("invalid logging file ID %q", logging.File.ID)
 		}
 		relative := filepath.Join("assets", "log_configs", logging.File.ID)

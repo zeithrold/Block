@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -46,14 +47,14 @@ func (w Workspace) Plan(ctx context.Context, id, javaName string) (Plan, error) 
 	if javaName == "" {
 		javaName = settings.Java.Runtime
 	}
-	java, err := registry.Select(ctx, javaName, version.javaMajor())
+	java, err := registry.Select(ctx, javaName, version.manifest.JavaMajor())
 	if err != nil {
 		return Plan{}, err
 	}
-	return w.buildPlan(version, settings, java)
+	return w.buildPlan(version, settings, java, "")
 }
 
-func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runtime) (Plan, error) {
+func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runtime, stagedDir string) (Plan, error) {
 	root, err := os.OpenRoot(w.root)
 	if err != nil {
 		return Plan{}, err
@@ -63,7 +64,20 @@ func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runt
 		Version: v.id, GameDir: w.gameDir(v.id, settings.Launch.DataMode),
 		Java: java, workspace: w, settings: settings, mainClass: v.manifest.MainClass,
 	}
+	versionDir := filepath.Join("versions", v.id)
 	client := versionFile(v.clientJarID, ".jar")
+	if stagedDir != "" {
+		versionDir = stagedDir
+		client = filepath.Join(stagedDir, v.id+".jar")
+	}
+	if mod := v.manifest.Block; mod != nil && mod.OptiFineMod != "" {
+		if err := w.checkManagedMod(settings, mod.OptiFineMod); err != nil {
+			return Plan{}, err
+		}
+		if err := p.needFile(root, filepath.Join(versionDir, "mods", mod.OptiFineMod)); err != nil {
+			return Plan{}, err
+		}
+	}
 	if err := p.needFile(root, client); err != nil {
 		return Plan{}, err
 	}
@@ -93,6 +107,29 @@ func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runt
 	slices.Sort(p.missing)
 	p.missing = slices.Compact(p.missing)
 	return p, nil
+}
+
+// CheckCreated validates a staged game with the same planner used by launch.
+func (w Workspace) CheckCreated(m Manifest, stagedDir string, java javaruntime.Runtime) error {
+	settings, err := w.readSettings()
+	if err != nil {
+		return err
+	}
+	if java.Arch == "" {
+		arch := runtime.GOARCH
+		switch arch {
+		case "arm64":
+			arch = "aarch64"
+		case "386":
+			arch = "x86"
+		}
+		java = javaruntime.Runtime{Arch: runtime.GOARCH, JavaArch: arch}
+	}
+	plan, err := w.buildPlan(version{id: m.ID, manifest: m}, settings, java, stagedDir)
+	if err != nil {
+		return err
+	}
+	return plan.Validate()
 }
 
 func (p Plan) DataMode() string {

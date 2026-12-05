@@ -15,15 +15,15 @@ import (
 
 type version struct {
 	id          string
-	manifest    manifest
+	manifest    Manifest
 	clientJarID string
 }
 
-func (v version) javaMajor() int {
-	if v.manifest.JavaVersion.Major != 0 {
-		return v.manifest.JavaVersion.Major
+func (m Manifest) JavaMajor() int {
+	if m.JavaVersion.Major != 0 {
+		return m.JavaVersion.Major
 	}
-	if v.manifest.LegacyArgs != "" {
+	if m.LegacyArgs != "" {
 		return 8
 	}
 	return 0
@@ -35,11 +35,15 @@ type Candidate struct {
 	Problem error
 }
 
-type download struct {
-	Path string `json:"path"`
+type Artifact struct {
+	ID   string `json:"id,omitempty"`
+	Path string `json:"path,omitempty"`
+	URL  string `json:"url,omitempty"`
+	SHA1 string `json:"sha1,omitempty"`
+	Size int64  `json:"size,omitempty"`
 }
 
-type manifest struct {
+type Manifest struct {
 	ID           string `json:"id"`
 	Type         string `json:"type"`
 	InheritsFrom string `json:"inheritsFrom"`
@@ -51,24 +55,43 @@ type manifest struct {
 	Arguments  arguments `json:"arguments"`
 	LegacyArgs string    `json:"minecraftArguments"`
 	Downloads  struct {
-		Client *download `json:"client"`
+		Client *Artifact `json:"client"`
 	} `json:"downloads"`
-	Assets     string `json:"assets"`
-	AssetIndex struct {
-		ID string `json:"id"`
-	} `json:"assetIndex"`
-	Logging struct {
+	Assets     string   `json:"assets"`
+	AssetIndex Artifact `json:"assetIndex"`
+	Logging    struct {
 		Client struct {
-			Argument string `json:"argument"`
-			File     struct {
-				ID string `json:"id"`
-			} `json:"file"`
+			Argument string   `json:"argument"`
+			File     Artifact `json:"file"`
 		} `json:"client"`
 	} `json:"logging"`
-	Libraries []library `json:"libraries"`
+	Libraries []Library    `json:"libraries"`
+	Block     *CreatedGame `json:"block,omitempty"`
 }
 
-func validID(id string) bool {
+// CreatedGame records the component selection that produced a local version.
+type CreatedGame struct {
+	Minecraft   string `json:"minecraft"`
+	ModLoader   string `json:"modloader,omitempty"`
+	OptiFine    string `json:"optifine,omitempty"`
+	OptiFineMod string `json:"optifineMod,omitempty"`
+}
+
+func ComposeVersion(id string, game CreatedGame, layers ...Manifest) (Manifest, error) {
+	if !ValidVersionID(id) {
+		return Manifest{}, fmt.Errorf("invalid version name %q", id)
+	}
+	combined := Manifest{ID: id, Block: &game}
+	for _, layer := range layers {
+		mergeManifest(&combined, layer)
+	}
+	if combined.MainClass == "" {
+		return Manifest{}, fmt.Errorf("version %q has no mainClass", id)
+	}
+	return combined, nil
+}
+
+func ValidVersionID(id string) bool {
 	return filepath.IsLocal(id) && !strings.ContainsAny(id, `/\:*?"<>|`) &&
 		strings.IndexFunc(id, unicode.IsControl) < 0 && !strings.HasSuffix(id, ".") && !strings.HasSuffix(id, " ")
 }
@@ -92,7 +115,7 @@ func (w Workspace) Discover() ([]Candidate, error) {
 	var candidates []Candidate
 	for _, dir := range dirs {
 		id := dir.Name()
-		if !dir.IsDir() || !validID(id) {
+		if !dir.IsDir() || !ValidVersionID(id) {
 			continue
 		}
 		m, err := readManifest(root, id)
@@ -110,7 +133,7 @@ func (w Workspace) resolveVersion(id string) (version, error) {
 		return version{}, fmt.Errorf("open %s: %w", w.root, err)
 	}
 	defer func() { _ = root.Close() }()
-	var chain []manifest
+	var chain []Manifest
 	seen := make(map[string]bool)
 	for next := id; next != ""; {
 		if seen[next] {
@@ -142,6 +165,9 @@ func (w Workspace) resolveVersion(id string) (version, error) {
 			}
 		}
 		mergeManifest(&v.manifest, m)
+		if m.Block != nil {
+			v.manifest.Block = m.Block
+		}
 	}
 	if v.manifest.MainClass == "" {
 		return version{}, fmt.Errorf("version %q has no mainClass", id)
@@ -153,20 +179,20 @@ func versionFile(id, extension string) string {
 	return filepath.Join("versions", id, id+extension)
 }
 
-func readManifest(root *os.Root, id string) (manifest, error) {
-	if !validID(id) {
-		return manifest{}, fmt.Errorf("invalid version ID %q", id)
+func readManifest(root *os.Root, id string) (Manifest, error) {
+	if !ValidVersionID(id) {
+		return Manifest{}, fmt.Errorf("invalid version ID %q", id)
 	}
-	var m manifest
+	var m Manifest
 	path := versionFile(id, ".json")
 	if err := readJSON(root, path, &m); err != nil {
-		return manifest{}, err
+		return Manifest{}, err
 	}
 	if m.ID != id {
-		return manifest{}, fmt.Errorf("%s: expected version ID %q, got %q", path, id, m.ID)
+		return Manifest{}, fmt.Errorf("%s: expected version ID %q, got %q", path, id, m.ID)
 	}
-	if (m.Jar != "" && !validID(m.Jar)) || m.JavaVersion.Major < 0 {
-		return manifest{}, fmt.Errorf("%s: invalid jar or javaVersion", path)
+	if (m.Jar != "" && !ValidVersionID(m.Jar)) || m.JavaVersion.Major < 0 {
+		return Manifest{}, fmt.Errorf("%s: invalid jar or javaVersion", path)
 	}
 	return m, nil
 }
@@ -189,7 +215,7 @@ func readJSON(root *os.Root, path string, target any) error {
 	return nil
 }
 
-func mergeManifest(dst *manifest, m manifest) {
+func mergeManifest(dst *Manifest, m Manifest) {
 	if m.Type != "" {
 		dst.Type = m.Type
 	}

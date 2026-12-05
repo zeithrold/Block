@@ -48,6 +48,33 @@ store uses the service `block.credential` for Microsoft and Authlib. Authlib
 passwords are used for sign-in and the saved credentials contain the two
 Yggdrasil session tokens.
 
+## Create a game
+
+Run `block-cli game create` in a terminal for searchable Minecraft and loader
+version selection. You can also supply the selection on the command line.
+
+```console
+block-cli game create --version 1.21.1 --name survival
+block-cli game create --version 1.21.1 --modloader fabric-0.16.14 --name fabric-survival
+block-cli versions list
+block-cli launch fabric-survival --dry-run
+```
+
+`--modloader` accepts `none`, `fabric-<version>`, `forge-<version>`, or
+`neoforge-<version>`. Forge and NeoForge use their upstream client installers
+with a registered Java runtime. Use `--interactive` to fill in remaining
+options after supplying a version or name.
+
+To include OptiFine, supply the official JAR with `--optifine-jar <path>`.
+You can also specify the expected build with `--optifine`. Versions with
+standalone OptiFine use a registered Java runtime for patching. OptiFine as
+a Forge mod requires an officially paired build and
+`launch.data_mode = "isolated"` in `block.toml`.
+
+The name becomes the local version ID in `.minecraft/versions/`. Block
+publishes the version after preparing its client files and dependencies.
+The Minecraft installation shares verified downloads among named versions.
+
 ## Launch installed Minecraft versions
 
 Run Block from the directory that contains the Minecraft installation.
