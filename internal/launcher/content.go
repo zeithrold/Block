@@ -59,9 +59,41 @@ func (w Workspace) ListContent(id string, kind ContentKind) (ContentList, error)
 	}
 	gameDir := gameDirectory(id, settings.Launch.DataMode)
 	directory := filepath.Join(gameDir, string(kind))
+	content, err := readContentEntries(root, directory, kind)
+	if err != nil {
+		return ContentList{}, err
+	}
+	list := ContentList{Entries: content}
+	if len(content) == 0 && kind != ShaderPacks {
+		return list, nil
+	}
+	var game version
+	if id != "" {
+		game, _ = resolveVersion(root, id)
+	}
+	switch kind {
+	case Mods:
+		target := identifyModTarget(root, game)
+		list.ModLoader = target.label()
+		list.Entries = readMods(root, gameDir, directory, game.manifest.Block, target, content)
+	case ResourcePacks:
+		var format packFormat
+		if game.clientJarID != "" {
+			format = clientPackFormat(root, versionFile(game.clientJarID, ".jar"))
+		}
+		readResourcePacks(root, gameDir, directory, format, content)
+	case ShaderPacks:
+		selection := selectedShaderPack(root.FS(), filepath.ToSlash(gameDir), hasOptiFine(game.manifest))
+		list.ShaderSwitch = selection.toggle
+		readShaderPacks(root, directory, selection, content)
+	}
+	return list, nil
+}
+
+func readContentEntries(root *os.Root, directory string, kind ContentKind) ([]ContentEntry, error) {
 	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(directory))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return ContentList{}, fmt.Errorf("read %s: %w", filepath.Join(w.root, directory), err)
+		return nil, fmt.Errorf("read %s: %w", filepath.Join(root.Name(), directory), err)
 	}
 
 	var content []ContentEntry
@@ -92,31 +124,7 @@ func (w Workspace) ListContent(id string, kind ContentKind) (ContentList, error)
 			content = append(content, ContentEntry{Name: name, Directory: true})
 		}
 	}
-	list := ContentList{Entries: content}
-	if len(content) == 0 && kind != ShaderPacks {
-		return list, nil
-	}
-	var game version
-	if id != "" {
-		game, _ = resolveVersion(root, id)
-	}
-	switch kind {
-	case Mods:
-		target := identifyModTarget(root, game)
-		list.ModLoader = target.label()
-		list.Entries = readMods(root, gameDir, directory, game.manifest.Block, target, content)
-	case ResourcePacks:
-		var format packFormat
-		if game.clientJarID != "" {
-			format = clientPackFormat(root, versionFile(game.clientJarID, ".jar"))
-		}
-		readResourcePacks(root, gameDir, directory, format, content)
-	case ShaderPacks:
-		selection := selectedShaderPack(root.FS(), filepath.ToSlash(gameDir), hasOptiFine(game.manifest))
-		list.ShaderSwitch = selection.toggle
-		readShaderPacks(root, directory, selection, content)
-	}
-	return list, nil
+	return content, nil
 }
 
 func isUnpackedPack(root *os.Root, path string, kind ContentKind) bool {

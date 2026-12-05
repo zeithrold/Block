@@ -22,21 +22,36 @@ type modVariant struct {
 	ModDetails
 	loader     string
 	serverOnly bool
+	aliases    []string
+	nested     []string
+	breaks     []ModRequirement
 }
 
 func fabricMetadata(data []byte) []modVariant {
 	var mod struct {
 		ID, Name, Version, Description, Environment string
 		Depends                                     map[string]json.RawMessage
+		Breaks                                      map[string]json.RawMessage
+		Provides                                    []string
+		Jars                                        []struct{ File string }
 	}
 	if json.Unmarshal(data, &mod) != nil || mod.ID == "" {
 		return nil
 	}
 	result := modVariant{
-		loader: "fabric", serverOnly: mod.Environment == "server",
+		loader: "fabric", serverOnly: mod.Environment == "server", aliases: mod.Provides, breaks: fabricRequirements(mod.Breaks),
 		ModDetails: ModDetails{ID: mod.ID, Name: mod.Name, Version: mod.Version, Description: mod.Description, Metadata: "Fabric"},
 	}
-	for id, raw := range mod.Depends {
+	result.Requirements = fabricRequirements(mod.Depends)
+	for _, jar := range mod.Jars {
+		result.nested = append(result.nested, jar.File)
+	}
+	return []modVariant{result}
+}
+
+func fabricRequirements(deps map[string]json.RawMessage) []ModRequirement {
+	var requirements []ModRequirement
+	for id, raw := range deps {
 		var constraint string
 		var alternatives []string
 		switch {
@@ -47,10 +62,10 @@ func fabricMetadata(data []byte) []modVariant {
 		default:
 			continue
 		}
-		result.Requirements = append(result.Requirements, ModRequirement{id, constraint})
+		requirements = append(requirements, ModRequirement{id, constraint})
 	}
-	slices.SortFunc(result.Requirements, func(a, b ModRequirement) int { return strings.Compare(a.ID, b.ID) })
-	return []modVariant{result}
+	slices.SortFunc(requirements, func(a, b ModRequirement) int { return strings.Compare(a.ID, b.ID) })
+	return requirements
 }
 
 func forgeMetadata(data []byte, source fs.FS, loader string) []modVariant {
@@ -90,7 +105,14 @@ func forgeMetadata(data []byte, source fs.FS, loader string) []modVariant {
 			result.Version = implementationVersion
 		}
 		for _, dep := range metadata.Dependencies[mod.ID] {
-			if dep.ID == "" || strings.EqualFold(dep.Side, "server") || (!dep.Mandatory && dep.Type != "required") {
+			if dep.ID == "" || strings.EqualFold(dep.Side, "server") {
+				continue
+			}
+			if dep.Type == "incompatible" {
+				result.breaks = append(result.breaks, ModRequirement{dep.ID, dep.Range})
+				continue
+			}
+			if !dep.Mandatory && dep.Type != "required" {
 				continue
 			}
 			result.Requirements = append(result.Requirements, ModRequirement{dep.ID, dep.Range})

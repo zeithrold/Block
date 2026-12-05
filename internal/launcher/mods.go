@@ -88,7 +88,7 @@ func readMods(root *os.Root, gameDir, directory string, created *CreatedGame, ta
 	for _, entry := range entries {
 		file := inspectModFile(root, directory, entry, created)
 		files = append(files, file)
-		if !entry.Disabled && slices.ContainsFunc(file.variants, func(mod modVariant) bool { return mod.ID == "connector" && mod.loader != "fabric" }) {
+		if file.isConnector() {
 			connector = true
 		}
 	}
@@ -107,6 +107,10 @@ func readMods(root *os.Root, gameDir, directory string, created *CreatedGame, ta
 	return result
 }
 
+func (f modFile) isConnector() bool {
+	return !f.entry.Disabled && slices.ContainsFunc(f.variants, func(mod modVariant) bool { return mod.ID == "connector" && mod.loader != "fabric" })
+}
+
 func inspectModFile(root *os.Root, directory string, entry ContentEntry, created *CreatedGame) modFile {
 	result := modFile{entry: entry}
 	file, archive := openPackArchive(root, filepath.Join(directory, entry.Name))
@@ -115,25 +119,8 @@ func inspectModFile(root *os.Root, directory string, entry ContentEntry, created
 		return result
 	}
 	defer func() { _ = file.Close() }()
-	paths := []string{"fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml", "mcmod.info"}
-	var metadataPresent bool
-	for _, path := range paths {
-		if _, err := fs.Stat(archive, path); errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		metadataPresent = true
-		data := readPackData(archive, path)
-		switch path {
-		case "fabric.mod.json":
-			result.variants = append(result.variants, fabricMetadata(data)...)
-		case "META-INF/neoforge.mods.toml":
-			result.variants = append(result.variants, forgeMetadata(data, archive, "neoforge")...)
-		case "META-INF/mods.toml":
-			result.variants = append(result.variants, forgeMetadata(data, archive, "forge")...)
-		case "mcmod.info":
-			result.variants = append(result.variants, legacyForgeMetadata(data)...)
-		}
-	}
+	variants, metadataPresent := inspectModMetadata(archive)
+	result.variants = variants
 	if len(result.variants) != 0 {
 		return result
 	}
@@ -148,6 +135,30 @@ func inspectModFile(root *os.Root, directory string, entry ContentEntry, created
 		result.problem = "Unrecognized (invalid mod metadata)"
 	}
 	return result
+}
+
+func inspectModMetadata(archive fs.FS) ([]modVariant, bool) {
+	paths := []string{"fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml", "mcmod.info"}
+	var variants []modVariant
+	var metadataPresent bool
+	for _, path := range paths {
+		if _, err := fs.Stat(archive, path); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		metadataPresent = true
+		data := readPackData(archive, path)
+		switch path {
+		case "fabric.mod.json":
+			variants = append(variants, fabricMetadata(data)...)
+		case "META-INF/neoforge.mods.toml":
+			variants = append(variants, forgeMetadata(data, archive, "neoforge")...)
+		case "META-INF/mods.toml":
+			variants = append(variants, forgeMetadata(data, archive, "forge")...)
+		case "mcmod.info":
+			variants = append(variants, legacyForgeMetadata(data)...)
+		}
+	}
+	return variants, metadataPresent
 }
 
 func (f modFile) rows(target modTarget, connector, fabricOverrides bool) []ContentEntry {

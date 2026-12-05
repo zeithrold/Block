@@ -186,11 +186,11 @@ func (r Registry) Select(ctx context.Context, requested string, major int) (Runt
 		}
 		return Runtime{}, fmt.Errorf("multiple compatible Java runtimes (%s)\nSelect one with --java <name> or block-cli java use <name>", strings.Join(names, ", "))
 	}
-	requirement := "a compatible Java runtime"
+	reason := "no compatible Java runtime is registered"
 	if major > 0 {
-		requirement = fmt.Sprintf("Java %d for this platform", major)
+		reason = fmt.Sprintf("no compatible Java %d runtime is registered", major)
 	}
-	return Runtime{}, errors.Join(fmt.Errorf("register %s with block-cli java add <name> <executable>", requirement), errors.Join(unavailable...))
+	return Runtime{}, errors.Join(fmt.Errorf("%s\nRegister one with block-cli java add <name> <executable>", reason), errors.Join(unavailable...))
 }
 
 func (c javaConfig) runtime(ctx context.Context, name string, major int) (Runtime, error) {
@@ -206,7 +206,7 @@ func (c javaConfig) runtime(ctx context.Context, name string, major int) (Runtim
 }
 
 func unknownRuntime(name string) error {
-	return fmt.Errorf("runtime %q is not registered. Run block-cli java list or block-cli java add", name)
+	return fmt.Errorf("runtime %q is not registered\nRun block-cli java list or block-cli java add", name)
 }
 
 func (c javaConfig) clearDefaults(name string) {

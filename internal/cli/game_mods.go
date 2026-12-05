@@ -54,28 +54,9 @@ func newShowModCommand() *cobra.Command {
 }
 
 func showMod(w io.Writer, mods []launcher.ContentEntry, query string) error {
-	var byFile, byID []launcher.ContentEntry
-	for _, entry := range mods {
-		if entry.Name == query {
-			byFile = append(byFile, entry)
-		}
-		if entry.Mod.ID == query {
-			byID = append(byID, entry)
-		}
-	}
-	selected := byFile
-	if len(selected) == 0 {
-		if len(byID) > 1 {
-			files := make([]string, 0, len(byID))
-			for _, entry := range byID {
-				files = append(files, fmt.Sprintf("%q", entry.Name))
-			}
-			return fmt.Errorf("multiple JARs contain mod %q. Use a filename: %s", query, strings.Join(files, ", "))
-		}
-		selected = byID
-	}
-	if len(selected) == 0 {
-		return fmt.Errorf("no mod found for %q", query)
+	selected, err := launcher.FindModFiles(mods, query)
+	if err != nil {
+		return err
 	}
 	for i, entry := range selected {
 		if i > 0 {

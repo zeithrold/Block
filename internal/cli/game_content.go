@@ -22,7 +22,7 @@ func newGameContentCommand(kind launcher.ContentKind, label string) *cobra.Comma
 	list.Flags().StringVar(&game, "game", "", "Local game name (required in isolated mode)")
 	if kind == launcher.Mods {
 		list.Flags().BoolVar(&details, "details", false, "Include Mod IDs and JAR filenames")
-		group.AddCommand(newShowModCommand())
+		group.AddCommand(newShowModCommand(), newToggleModCommand(true), newToggleModCommand(false), newInstallModCommand(), newCheckModsCommand())
 	}
 	group.AddCommand(list)
 	return group

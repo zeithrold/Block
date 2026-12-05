@@ -75,6 +75,7 @@ func fabricVersionPredicate(current modVersion, expression string) versionMatch 
 	}
 	value := strings.TrimLeft(expression, "><=~^")
 	op := expression[:len(expression)-len(value)]
+	value, _, _ = strings.Cut(value, "+")
 	if base, wildcard := strings.CutSuffix(strings.ToLower(value), ".x"); wildcard || strings.HasSuffix(value, ".*") {
 		base = strings.TrimSuffix(base, ".*")
 		bound, ok := parseModVersion(base)

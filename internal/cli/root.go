@@ -9,6 +9,6 @@ func NewRootCommand() *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
-	root.AddCommand(newAuthCommand(), newCurseForgeCommand(), newJavaCommand(), newVersionsCommand(), newLaunchCommand(), newGameCommand())
+	root.AddCommand(newAuthCommand(), newCurseForgeCommand(), newJavaCommand(), newVersionsCommand(), newLaunchCommand(), newGameCommand(), newDoctorCommand())
 	return root
 }

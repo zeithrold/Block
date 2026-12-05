@@ -66,6 +66,11 @@ func writeListingArchive(t *testing.T, path, entry, content string) {
 
 func writeListingArchiveEntries(t *testing.T, path string, entries map[string]string) {
 	t.Helper()
+	writeFixture(t, path, listingArchive(t, entries))
+}
+
+func listingArchive(t *testing.T, entries map[string]string) string {
+	t.Helper()
 	var data bytes.Buffer
 	archive := zip.NewWriter(&data)
 	for entry, content := range entries {
@@ -80,7 +85,7 @@ func writeListingArchiveEntries(t *testing.T, path string, entries map[string]st
 	if err := archive.Close(); err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, path, data.String())
+	return data.String()
 }
 
 func assertContentRows(t *testing.T, output string, want []string) {

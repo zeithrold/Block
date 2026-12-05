@@ -40,18 +40,22 @@ func (w Workspace) Plan(ctx context.Context, id, javaName string) (Plan, error) 
 	if err != nil {
 		return Plan{}, err
 	}
-	registry, err := javaruntime.Open()
-	if err != nil {
-		return Plan{}, err
-	}
-	if javaName == "" {
-		javaName = settings.Java.Runtime
-	}
-	java, err := registry.Select(ctx, javaName, version.manifest.JavaMajor())
+	java, err := selectJava(ctx, settings, version.manifest, javaName)
 	if err != nil {
 		return Plan{}, err
 	}
 	return w.buildPlan(version, settings, java, "")
+}
+
+func selectJava(ctx context.Context, settings settings, manifest Manifest, javaName string) (javaruntime.Runtime, error) {
+	registry, err := javaruntime.Open()
+	if err != nil {
+		return javaruntime.Runtime{}, err
+	}
+	if javaName == "" {
+		javaName = settings.Java.Runtime
+	}
+	return registry.Select(ctx, javaName, manifest.JavaMajor())
 }
 
 func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runtime, stagedDir string) (Plan, error) {
@@ -70,17 +74,21 @@ func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runt
 		versionDir = stagedDir
 		client = filepath.Join(stagedDir, v.id+".jar")
 	}
-	if game := v.manifest.Block; game != nil && game.Modpack != nil {
-		if err := checkPackIsolation(settings); err != nil {
-			return Plan{}, err
-		}
+	if err := w.checkGameDataMode(settings, v.manifest.Block); err != nil {
+		return Plan{}, err
 	}
 	if mod := v.manifest.Block; mod != nil && mod.OptiFineMod != "" {
-		if err := w.checkManagedMod(settings, mod.OptiFineMod); err != nil {
-			return Plan{}, err
+		active := filepath.Join(versionDir, "mods", mod.OptiFineMod)
+		info, activeErr := root.Stat(active)
+		if errors.Is(activeErr, fs.ErrNotExist) {
+			if disabled, err := root.Stat(active + ".disabled"); err == nil && disabled.Mode().IsRegular() {
+				info = disabled
+			}
 		}
-		if err := p.needFile(root, filepath.Join(versionDir, "mods", mod.OptiFineMod)); err != nil {
-			return Plan{}, err
+		if info == nil || !info.Mode().IsRegular() {
+			if err := p.needFile(root, active); err != nil {
+				return Plan{}, err
+			}
 		}
 	}
 	if err := p.needFile(root, client); err != nil {
@@ -114,6 +122,20 @@ func (w Workspace) buildPlan(v version, settings settings, java javaruntime.Runt
 	return p, nil
 }
 
+func (w Workspace) checkGameDataMode(settings settings, game *CreatedGame) error {
+	if game != nil {
+		if game.Modpack != nil {
+			if err := checkPackIsolation(settings); err != nil {
+				return err
+			}
+		}
+		if game.OptiFineMod != "" {
+			return w.checkManagedMod(settings, game.OptiFineMod)
+		}
+	}
+	return nil
+}
+
 // CheckCreated validates a staged game with the same planner used by launch.
 func (w Workspace) CheckCreated(m Manifest, stagedDir string, java javaruntime.Runtime) error {
 	settings, err := w.readSettings()
@@ -121,20 +143,24 @@ func (w Workspace) CheckCreated(m Manifest, stagedDir string, java javaruntime.R
 		return err
 	}
 	if java.Arch == "" {
-		arch := runtime.GOARCH
-		switch arch {
-		case "arm64":
-			arch = "aarch64"
-		case "386":
-			arch = "x86"
-		}
-		java = javaruntime.Runtime{Arch: runtime.GOARCH, JavaArch: arch}
+		java = hostJava()
 	}
 	plan, err := w.buildPlan(version{id: m.ID, manifest: m}, settings, java, stagedDir)
 	if err != nil {
 		return err
 	}
 	return plan.Validate()
+}
+
+func hostJava() javaruntime.Runtime {
+	arch := runtime.GOARCH
+	switch arch {
+	case "arm64":
+		arch = "aarch64"
+	case "386":
+		arch = "x86"
+	}
+	return javaruntime.Runtime{Arch: runtime.GOARCH, JavaArch: arch}
 }
 
 func (p Plan) DataMode() string {

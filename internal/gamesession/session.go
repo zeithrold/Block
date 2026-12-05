@@ -34,7 +34,7 @@ func Open(selector string) (Account, error) {
 	if selector == "" {
 		selector = state.DefaultID
 		if selector == "" {
-			return Account{}, errors.New("select an account with block-cli auth use or add one with block-cli auth add")
+			return Account{}, errors.New("no default account is selected\nSelect one with block-cli auth use or add one with block-cli auth add")
 		}
 	}
 	saved, err := state.Lookup(selector)
