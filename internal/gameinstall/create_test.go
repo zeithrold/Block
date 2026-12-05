@@ -80,11 +80,27 @@ func TestCreatePublishesCompleteNamedGamesAndReusesDownloads(t *testing.T) {
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}}
 	workspace := launcher.NewWorkspace(t.TempDir())
-	if err := catalog.Create(t.Context(), workspace, Request{Name: "vanilla", Version: "1.20.1"}); err != nil {
+	create := func(request Request) error {
+		ctx := t.Context()
+		plan, err := catalog.PlanCreate(ctx, workspace, request)
+		if err != nil {
+			return err
+		}
+		base, err := catalog.PrepareBase(ctx, plan)
+		if err != nil {
+			return err
+		}
+		loader, err := catalog.PrepareLoader(ctx, plan, base)
+		if err != nil {
+			return err
+		}
+		return catalog.PublishCreate(ctx, plan, base, loader, func(publish func() error) error { return publish() })
+	}
+	if err := create(Request{Name: "vanilla", Version: "1.20.1"}); err != nil {
 		t.Fatal(err)
 	}
 	fabric := Request{Name: "fabric", Version: "1.20.1", ModLoader: "fabric-1"}
-	if err := catalog.Create(t.Context(), workspace, fabric); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+	if err := create(fabric); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
 		t.Fatalf("expected a failed loader download, got %v", err)
 	}
 	found, err := workspace.Discover()
@@ -95,7 +111,7 @@ func TestCreatePublishesCompleteNamedGamesAndReusesDownloads(t *testing.T) {
 		t.Fatalf("failed installation left a final directory: %v", err)
 	}
 	failLoader.Store(false)
-	if err := catalog.Create(t.Context(), workspace, fabric); err != nil {
+	if err := create(fabric); err != nil {
 		t.Fatal(err)
 	}
 	found, err = workspace.Discover()
@@ -114,7 +130,7 @@ func TestCreatePublishesCompleteNamedGamesAndReusesDownloads(t *testing.T) {
 	if clients.Load() != 1 || assets.Load() != 1 {
 		t.Fatalf("shared downloads were fetched again: %d clients, %d assets", clients.Load(), assets.Load())
 	}
-	if err := catalog.Create(t.Context(), workspace, fabric); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if err := create(fabric); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("a duplicate game should report a name conflict: %v", err)
 	}
 }
@@ -148,19 +164,30 @@ func TestImportPublishesWithPackFilesOnlyAfterSuccess(t *testing.T) {
 	w := launcher.NewWorkspace(dir)
 	spec := Request{Name: "fixture", Version: "1.21.1"}
 	pack := launcher.Modpack{Source: "modrinth", Name: "Fixture", Version: "1"}
+	plan, err := catalog.PlanCreate(t.Context(), w, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar, err := catalog.PrepareBase(t.Context(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func(install func(context.Context, *os.Root) error) error {
+		return catalog.PublishImport(t.Context(), plan, jar, launcher.Manifest{}, pack, install, func(write func() error) error { return write() })
+	}
 	write := func(ctx context.Context, root *os.Root) error {
 		if err := root.Mkdir("mods", 0o700); err != nil {
 			return err
 		}
 		return root.WriteFile(filepath.Join("mods", "jar-fixture.jar"), []byte("supplement"), 0o600)
 	}
-	if err := catalog.Import(t.Context(), w, spec, pack, write); err == nil || !strings.Contains(err.Error(), "isolated") {
+	if err := publish(write); err == nil || !strings.Contains(err.Error(), "isolated") {
 		t.Fatalf("pack was accepted in shared mode: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "block.toml"), []byte("[launch]\ndata_mode='isolated'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err = catalog.Import(t.Context(), w, spec, pack, func(ctx context.Context, root *os.Root) error {
+	err = publish(func(ctx context.Context, root *os.Root) error {
 		if err := write(ctx, root); err != nil {
 			return err
 		}
@@ -172,7 +199,7 @@ func TestImportPublishesWithPackFilesOnlyAfterSuccess(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(w.Root(), "versions", spec.Name)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed import published a version directory: %v", err)
 	}
-	if err := catalog.Import(t.Context(), w, spec, pack, write); err != nil {
+	if err := publish(write); err != nil {
 		t.Fatal(err)
 	}
 	base := filepath.Join(w.Root(), "versions", spec.Name)

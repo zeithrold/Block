@@ -3,6 +3,7 @@ package gameinstall
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,23 +26,116 @@ type Request struct {
 	OptiFineJar string
 }
 
-func (c Catalog) Create(ctx context.Context, workspace launcher.Workspace, request Request) error {
-	return c.create(ctx, workspace, request, nil, nil)
+// CreatePlan contains the validated selection and the verified Mojang metadata.
+type CreatePlan struct {
+	workspace launcher.Workspace
+	request   Request
+	loader    Loader
+	optifine  *optiFine
+	manifest  launcher.Manifest
+	raw       []byte
+	java      javaruntime.Runtime
 }
 
-func (c Catalog) Import(ctx context.Context, workspace launcher.Workspace, request Request, pack launcher.Modpack, install func(context.Context, *os.Root) error) error {
-	if err := workspace.CheckPackIsolation(); err != nil {
-		return err
-	}
-	return c.create(ctx, workspace, request, &pack, install)
+func (p CreatePlan) BaseKey() string {
+	return fmt.Sprintf("%x", sha256.Sum256(p.raw))
 }
 
-func (c Catalog) create(ctx context.Context, workspace launcher.Workspace, request Request, pack *launcher.Modpack, install func(context.Context, *os.Root) error) error {
+func (p CreatePlan) HasLoader() bool { return p.loader.Kind != "none" }
+
+func (c Catalog) PlanCreate(ctx context.Context, workspace launcher.Workspace, request Request) (CreatePlan, error) {
 	if !launcher.ValidVersionID(request.Name) || request.Version == "" {
-		return errors.New("provide a Minecraft version and a valid local game name")
+		return CreatePlan{}, errors.New("provide a Minecraft version and a valid local game name")
 	}
 	loader, err := ParseLoader(request.ModLoader)
 	if err != nil {
+		return CreatePlan{}, err
+	}
+	if err := CheckDestination(workspace, request.Name); err != nil {
+		return CreatePlan{}, err
+	}
+	optifine, err := c.prepareOptiFine(ctx, workspace, request, loader)
+	if err != nil {
+		return CreatePlan{}, err
+	}
+
+	manifest, raw, err := c.manifest(ctx, request.Version)
+	if err != nil {
+		return CreatePlan{}, err
+	}
+	var java javaruntime.Runtime
+	if loader.Kind == "forge" || loader.Kind == "neoforge" || (optifine != nil && loader.Kind == "none") {
+		registry, err := javaruntime.Open()
+		if err != nil {
+			return CreatePlan{}, err
+		}
+		java, err = registry.Select(ctx, "", manifest.JavaMajor())
+		if err != nil {
+			return CreatePlan{}, fmt.Errorf("install this game with a registered Java runtime: %w", err)
+		}
+	}
+	return CreatePlan{workspace, request, loader, optifine, manifest, raw, java}, nil
+}
+
+// CheckDestination checks the local name without creating a workspace.
+func CheckDestination(workspace launcher.Workspace, name string) error {
+	if !launcher.ValidVersionID(name) {
+		return fmt.Errorf("invalid local version name %q", name)
+	}
+	if root, err := os.OpenRoot(workspace.Root()); err == nil {
+		defer func() { _ = root.Close() }()
+		return checkCreateDestination(root, name)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (c Catalog) PrepareBase(ctx context.Context, plan CreatePlan) (string, error) {
+	var base string
+	err := withInstallRoot(ctx, plan.workspace, func(root *os.Root) error {
+		var err error
+		base, err = c.installBase(ctx, root, plan.manifest)
+		return err
+	})
+	return base, err
+}
+
+func (c Catalog) PrepareLoader(ctx context.Context, plan CreatePlan, base string) (launcher.Manifest, error) {
+	if !plan.HasLoader() {
+		return launcher.Manifest{}, nil
+	}
+	var loader launcher.Manifest
+	err := withInstallRoot(ctx, plan.workspace, func(root *os.Root) error {
+		staging := filepath.Join(".block", "loader-"+rand.Text())
+		if err := root.Mkdir(staging, 0o700); err != nil {
+			return err
+		}
+		defer func() { _ = root.RemoveAll(staging) }()
+		var err error
+		loader, err = c.installLoader(ctx, root, staging, plan.loader, plan.manifest, plan.raw, base, plan.java)
+		return err
+	})
+	return loader, err
+}
+
+func (c Catalog) PublishCreate(ctx context.Context, plan CreatePlan, base string, loader launcher.Manifest, commit func(func() error) error) error {
+	return withInstallRoot(ctx, plan.workspace, func(root *os.Root) error {
+		return c.publish(ctx, root, plan, base, loader, nil, nil, commit)
+	})
+}
+
+func (c Catalog) PublishImport(ctx context.Context, plan CreatePlan, base string, loader launcher.Manifest, pack launcher.Modpack, install func(context.Context, *os.Root) error, commit func(func() error) error) error {
+	if err := plan.workspace.CheckPackIsolation(); err != nil {
+		return err
+	}
+	return withInstallRoot(ctx, plan.workspace, func(root *os.Root) error {
+		return c.publish(ctx, root, plan, base, loader, &pack, install, commit)
+	})
+}
+
+func withInstallRoot(ctx context.Context, workspace launcher.Workspace, run func(*os.Root) error) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	root, err := openRoot(workspace.Root())
@@ -58,32 +152,23 @@ func (c Catalog) create(ctx context.Context, workspace launcher.Workspace, reque
 	if !ok {
 		return errors.New("could not lock the game installation")
 	}
-	destination := filepath.Join("versions", request.Name)
-	if _, err := root.Lstat(destination); !errors.Is(err, fs.ErrNotExist) {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("version %q already exists. Choose a different name", request.Name)
-	}
-	optifine, err := c.prepareOptiFine(ctx, workspace, request, loader)
-	if err != nil {
-		return err
-	}
+	return run(root)
+}
 
-	manifest, raw, err := c.manifest(ctx, request.Version)
-	if err != nil {
+func checkCreateDestination(root *os.Root, name string) error {
+	if _, err := root.Lstat(filepath.Join("versions", name)); err == nil {
+		return fmt.Errorf("version %q already exists. Choose a different name", name)
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	var java javaruntime.Runtime
-	if loader.Kind == "forge" || loader.Kind == "neoforge" || (optifine != nil && loader.Kind == "none") {
-		registry, err := javaruntime.Open()
-		if err != nil {
-			return err
-		}
-		java, err = registry.Select(ctx, "", manifest.JavaMajor())
-		if err != nil {
-			return fmt.Errorf("install this game with a registered Java runtime: %w", err)
-		}
+	return nil
+}
+
+func (c Catalog) publish(ctx context.Context, root *os.Root, plan CreatePlan, baseJar string, loaderManifest launcher.Manifest, pack *launcher.Modpack, install func(context.Context, *os.Root) error, commit func(func() error) error) error {
+	request, loader, optifine := plan.request, plan.loader, plan.optifine
+	destination := filepath.Join("versions", request.Name)
+	if err := checkCreateDestination(root, request.Name); err != nil {
+		return err
 	}
 	staging := filepath.Join(".block", "create-"+rand.Text())
 	if err := root.Mkdir(staging, 0o700); err != nil {
@@ -95,19 +180,10 @@ func (c Catalog) create(ctx context.Context, workspace launcher.Workspace, reque
 		return err
 	}
 
-	baseJar, err := c.installBase(ctx, root, manifest)
-	if err != nil {
-		return err
-	}
 	if err := copyInto(root, baseJar, filepath.Join(game, request.Name+".jar")); err != nil {
 		return fmt.Errorf("prepare Minecraft client: %w", err)
 	}
-	layers := []launcher.Manifest{manifest}
-	loaderManifest, err := c.installLoader(ctx, root, staging, loader, manifest, raw, baseJar, java)
-	if err != nil {
-		return err
-	}
-	layers = append(layers, loaderManifest)
+	layers := []launcher.Manifest{plan.manifest, loaderManifest}
 	selection := launcher.CreatedGame{Minecraft: request.Version, ModLoader: loader.String(), Modpack: pack}
 	if optifine != nil {
 		selection.OptiFine = optifine.build
@@ -118,7 +194,7 @@ func (c Catalog) create(ctx context.Context, workspace launcher.Workspace, reque
 				return err
 			}
 		case "none":
-			layer, err := c.installStandaloneOptiFine(ctx, root, staging, optifine, baseJar, java)
+			layer, err := c.installStandaloneOptiFine(ctx, root, staging, optifine, baseJar, plan.java)
 			if err != nil {
 				return err
 			}
@@ -139,7 +215,7 @@ func (c Catalog) create(ctx context.Context, workspace launcher.Workspace, reque
 	if err != nil {
 		return err
 	}
-	if err := workspace.CheckCreated(result, game, java); err != nil {
+	if err := plan.workspace.CheckCreated(result, game, plan.java); err != nil {
 		return fmt.Errorf("check prepared game: %w", err)
 	}
 	data, err := json.MarshalIndent(result, "", "  ")
@@ -155,10 +231,12 @@ func (c Catalog) create(ctx context.Context, workspace launcher.Workspace, reque
 	if err := root.MkdirAll("versions", 0o700); err != nil {
 		return err
 	}
-	if err := root.Rename(game, destination); err != nil {
-		return fmt.Errorf("publish game %q: %w", request.Name, err)
-	}
-	return nil
+	return commit(func() error {
+		if err := root.Rename(game, destination); err != nil {
+			return fmt.Errorf("publish game %q: %w", request.Name, err)
+		}
+		return nil
+	})
 }
 
 func openRoot(path string) (*os.Root, error) {

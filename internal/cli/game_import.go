@@ -1,21 +1,17 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
 
 	"charm.land/huh/v2"
 	"github.com/pkg/browser"
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/buildconfig"
-	"github.com/zeithrold/block/internal/curseforge"
-	"github.com/zeithrold/block/internal/gameinstall"
-	"github.com/zeithrold/block/internal/launcher"
-	"github.com/zeithrold/block/internal/modpack"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 type importOptions struct {
@@ -38,168 +34,100 @@ func newGameImportCommand() *cobra.Command {
 }
 
 func importGame(cmd *cobra.Command, archive string, options importOptions) error {
-	workspace, err := currentWorkspace()
+	directory, err := currentDirectory()
 	if err != nil {
 		return err
 	}
-	pack, err := modpack.Open(archive)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = pack.Close() }()
-	if options.name == "" {
-		options.name = defaultPackName(pack.Name)
-	}
-	if !options.dryRun {
-		if err := workspace.CheckPackIsolation(); err != nil {
-			return err
-		}
-	}
-	if _, err := gameinstall.ParseLoader(pack.ModLoader); err != nil {
-		return fmt.Errorf("modpack requires %s: %w", terminalCell(pack.ModLoader), err)
-	}
-	if !options.dryRun {
-		if err := checkImportName(workspace, options.name); err != nil {
-			return err
-		}
-	}
-	var client curseforge.Client
-	if pack.NeedsCurseForgeKey() {
-		client, err = curseforge.New(buildconfig.CurseForgeAPIKey)
-		if err != nil {
-			return err
-		}
-	}
-	plan, err := pack.Resolve(cmd.Context(), options.name, client)
-	if err != nil {
-		return err
-	}
+	launcher := engine.New(directory)
+	defer launcher.Close()
+	request := engine.ImportRequest{Archive: archive, Name: options.name, FilesDir: options.filesDir}
+
 	if options.dryRun {
-		_, summary, err := plan.Prepare(cmd.Context(), workspace.Root(), options.filesDir, client, true)
-		if err != nil {
-			return err
+		preview, err := launcher.InspectImport(cmd.Context(), request)
+		if preview != nil {
+			if printErr := printImportPlan(cmd, *preview); printErr != nil {
+				return printErr
+			}
 		}
-		return printImportPlan(cmd, workspace, pack, options.name, summary)
+		return renderImportError(cmd, err)
 	}
-	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Importing %s…\n", terminalCell(options.name)); err != nil {
+
+	title := "Importing modpack…"
+	if request.Name != "" {
+		title = fmt.Sprintf("Importing %s…", terminalCell(request.Name))
+	}
+	var task engine.ImportTask
+	err = withTaskProgress(cmd, launcher, title, func(ctx context.Context) (engine.TaskHandle, error) {
+		var err error
+		task, err = launcher.StartImport(ctx, request, interactive(cmd))
+		return task.TaskHandle, err
+	}, func(id engine.InputRequestID) error { return supplyModpackFiles(cmd, task, id) })
+	if err != nil {
+		return renderImportError(cmd, err)
+	}
+	result, ok := task.Result()
+	if !ok {
+		return errors.New("modpack import completed without a result")
+	}
+	message := fmt.Sprintf("Imported %s.", terminalCell(result.Name))
+	if result.Modrinth > 0 {
+		message += fmt.Sprintf(" Retrieved %d supplemental file(s) from Modrinth.", result.Modrinth)
+	}
+	if result.Optional > 0 {
+		message += fmt.Sprintf(" Skipped %d optional file(s).", result.Optional)
+	}
+	return printSuccess(cmd.ErrOrStderr(), message)
+}
+
+func supplyModpackFiles(cmd *cobra.Command, task engine.ImportTask, id engine.InputRequestID) error {
+	request, ok := task.Supplement(id)
+	if !ok {
+		return engine.ErrInputNotPending
+	}
+	if err := printMissingFiles(cmd, request.Missing); err != nil {
 		return err
 	}
-	for {
-		ready, summary, err := plan.Prepare(cmd.Context(), workspace.Root(), options.filesDir, client, false)
-		if err != nil {
-			return err
-		}
-		if len(summary.Missing) == 0 {
-			req := gameinstall.Request{Name: options.name, Version: pack.Minecraft, ModLoader: pack.ModLoader}
-			if err := gameinstall.NewCatalog().Import(cmd.Context(), workspace, req, pack.Modpack, ready.Install); err != nil {
-				return err
-			}
-			message := fmt.Sprintf("Imported %s.", terminalCell(options.name))
-			if summary.Modrinth > 0 {
-				message += fmt.Sprintf(" Retrieved %d supplemental file(s) from Modrinth.", summary.Modrinth)
-			}
-			if pack.Optional > 0 {
-				message += fmt.Sprintf(" Skipped %d optional file(s).", pack.Optional)
-			}
-			return printSuccess(cmd.ErrOrStderr(), message)
-		}
-		if err := printMissingFiles(cmd, summary.Missing); err != nil {
-			return err
-		}
-		if !interactive(cmd) {
-			return incompleteImport()
-		}
-		options.filesDir, err = promptSupplement(cmd, summary.Missing, options.filesDir)
-		if err != nil {
-			return err
-		}
-	}
-}
-
-func defaultPackName(name string) string {
-	var label strings.Builder
-	for _, r := range name {
-		switch {
-		case unicode.IsLetter(r), unicode.IsNumber(r), r == '-', r == '_', r == '.':
-			label.WriteRune(r)
-		case label.Len() != 0:
-			s := label.String()
-			if s[len(s)-1] != '-' {
-				label.WriteByte('-')
-			}
-		}
-		if label.Len() >= 100 {
-			break
-		}
-	}
-	value := strings.Trim(label.String(), "-.")
-	if value == "" {
-		return "modpack"
-	}
-	// Use the same fallback on all systems for common reserved Windows names.
-	stem, _, _ := strings.Cut(strings.ToUpper(value), ".")
-	switch stem {
-	case "CON", "PRN", "AUX", "NUL":
-		return "pack-" + value
-	}
-	if len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) {
-		return "pack-" + value
-	}
-	return value
-}
-
-func checkImportName(workspace launcher.Workspace, name string) error {
-	if !launcher.ValidVersionID(name) {
-		return fmt.Errorf("invalid local version name %q", name)
-	}
-	_, err := os.Lstat(filepath.Join(workspace.Root(), "versions", name))
-	if err == nil {
-		return fmt.Errorf("version %q already exists. Choose a different name", name)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
+	directory, err := promptSupplement(cmd, request.Missing, request.FilesDir)
+	if err != nil {
 		return err
 	}
-	return nil
+	return task.SupplyFiles(id, directory)
 }
 
-func printImportPlan(cmd *cobra.Command, workspace launcher.Workspace, pack *modpack.Pack, name string, summary modpack.Summary) error {
-	_, optional, overrides := pack.FileCounts()
-	loader := pack.ModLoader
-	if loader == "" {
-		loader = "none"
-	}
+func printImportPlan(cmd *cobra.Command, preview engine.ImportPreview) error {
 	rows := [][]string{
-		{"Pack", pack.Name + " " + pack.Version},
-		{"Source", pack.Source},
-		{"Minecraft", pack.Minecraft},
-		{"Mod loader", loader},
-		{"Game directory", filepath.Join(workspace.Root(), "versions", name)},
-		{"Ready files", fmt.Sprint(summary.Ready)},
-		{"Planned downloads", fmt.Sprint(summary.Downloads)},
-		{"Override files", fmt.Sprint(overrides)},
-		{"Optional files skipped", fmt.Sprint(optional)},
+		{"Pack", preview.Pack + " " + preview.Version},
+		{"Source", preview.Source},
+		{"Minecraft", preview.Minecraft},
+		{"Mod loader", preview.ModLoader},
+		{"Game directory", preview.GameDirectory},
+		{"Ready files", fmt.Sprint(preview.Ready)},
+		{"Planned downloads", fmt.Sprint(preview.Downloads)},
+		{"Override files", fmt.Sprint(preview.Overrides)},
+		{"Optional files skipped", fmt.Sprint(preview.Optional)},
 	}
-	if summary.Modrinth > 0 {
-		rows = append(rows, []string{"Modrinth supplements", fmt.Sprint(summary.Modrinth)})
+	if preview.Modrinth > 0 {
+		rows = append(rows, []string{"Modrinth supplements", fmt.Sprint(preview.Modrinth)})
 	}
+	return printTable(cmd.OutOrStdout(), []string{"SETTING", "VALUE"}, rows)
+}
 
-	if err := printTable(cmd.OutOrStdout(), []string{"SETTING", "VALUE"}, rows); err != nil {
+func renderImportError(cmd *cobra.Command, err error) error {
+	var missing *engine.MissingFilesError
+	if !errors.As(err, &missing) {
 		return err
 	}
-	if len(summary.Missing) > 0 {
-		if err := printMissingFiles(cmd, summary.Missing); err != nil {
-			return err
-		}
-		return incompleteImport()
+	if err := printMissingFiles(cmd, missing.Files); err != nil {
+		return err
 	}
-	return workspace.CheckPackIsolation()
+	return incompleteImport()
 }
 
 func incompleteImport() error {
 	return errors.New("modpack import needs the files listed above. Retry downloads or supply verified copies with --files-dir")
 }
 
-func printMissingFiles(cmd *cobra.Command, missing []modpack.Missing) error {
+func printMissingFiles(cmd *cobra.Command, missing []engine.MissingFile) error {
 	out := cmd.ErrOrStderr()
 	if _, err := fmt.Fprintf(out, "%d required file(s) still missing.\n", len(missing)); err != nil {
 		return err
@@ -219,7 +147,7 @@ func printMissingFiles(cmd *cobra.Command, missing []modpack.Missing) error {
 	return nil
 }
 
-func promptSupplement(cmd *cobra.Command, missing []modpack.Missing, directory string) (string, error) {
+func promptSupplement(cmd *cobra.Command, missing []engine.MissingFile, directory string) (string, error) {
 	const (
 		recheck = -1
 		retry   = -2

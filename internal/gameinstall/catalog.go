@@ -113,6 +113,8 @@ func (l Loader) String() string {
 	return l.Kind + "-" + l.Version
 }
 
+func (l Loader) SupportsOptiFine() bool { return l.Kind == "none" || l.Kind == "forge" }
+
 func (c Catalog) LoaderVersions(ctx context.Context, kind, minecraft string) ([]string, error) {
 	switch kind {
 	case "fabric":

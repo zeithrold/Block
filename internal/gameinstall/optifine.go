@@ -35,7 +35,7 @@ var (
 )
 
 func (c Catalog) OptiFineVersions(ctx context.Context, minecraft string, loader Loader) ([]OptiFineRelease, error) {
-	if loader.Kind != "none" && loader.Kind != "forge" {
+	if !loader.SupportsOptiFine() {
 		return nil, nil
 	}
 	data, err := c.read(ctx, optiFineDownloads, maxMetadata)

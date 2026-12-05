@@ -29,11 +29,19 @@ func newLaunchCommand() *cobra.Command {
 }
 
 func currentWorkspace() (launcher.Workspace, error) {
-	cwd, err := os.Getwd()
+	cwd, err := currentDirectory()
 	if err != nil {
-		return launcher.Workspace{}, fmt.Errorf("find current working directory: %w", err)
+		return launcher.Workspace{}, err
 	}
 	return launcher.NewWorkspace(cwd), nil
+}
+
+func currentDirectory() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("find current working directory: %w", err)
+	}
+	return cwd, nil
 }
 
 func launchVersion(cmd *cobra.Command, id string, options launchOptions) error {
