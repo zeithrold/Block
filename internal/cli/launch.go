@@ -1,11 +1,11 @@
 package cli
 
 import (
+	"context"
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/launcher"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 type launchOptions struct {
@@ -28,46 +28,40 @@ func newLaunchCommand() *cobra.Command {
 	return cmd
 }
 
-func currentWorkspace() (launcher.Workspace, error) {
-	cwd, err := currentDirectory()
-	if err != nil {
-		return launcher.Workspace{}, err
-	}
-	return launcher.NewWorkspace(cwd), nil
-}
-
-func currentDirectory() (string, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("find current working directory: %w", err)
-	}
-	return cwd, nil
-}
-
 func launchVersion(cmd *cobra.Command, id string, options launchOptions) error {
 	ctx := cmd.Context()
-	workspace, err := currentWorkspace()
+	directory, err := currentDirectory()
 	if err != nil {
 		return err
 	}
-	plan, err := workspace.Plan(ctx, id, options.java)
-	if err != nil {
-		return err
-	}
+	launcher := engine.New(directory)
+	defer launcher.Close()
+	request := engine.LaunchRequest{Version: id, Java: options.java, Account: options.account}
 	if options.dryRun {
+		preview, err := launcher.InspectLaunch(ctx, request)
+		if preview == nil {
+			return err
+		}
 		if err := printTable(cmd.OutOrStdout(), []string{"SETTING", "VALUE"}, [][]string{
-			{"Version", plan.Version},
-			{"Java", fmt.Sprintf("%s (Java %s, %s)", plan.Java.Name, plan.Java.Version, plan.Java.Arch)},
-			{"Java executable", plan.Java.Executable},
-			{"Data mode", plan.DataMode()},
-			{"Game directory", plan.GameDir},
+			{"Version", preview.Version},
+			{"Java", fmt.Sprintf("%s (Java %s, %s)", preview.JavaName, preview.JavaVersion, preview.JavaArch)},
+			{"Java executable", preview.JavaExecutable},
+			{"Data mode", preview.DataMode},
+			{"Game directory", preview.GameDirectory},
 		}); err != nil {
 			return err
 		}
-		return plan.Validate()
-	}
-	return plan.Run(ctx, options.account, cmd.OutOrStdout(), cmd.ErrOrStderr(), func(player string) error {
-		_, err := fmt.Fprintf(cmd.ErrOrStderr(), "Launching Minecraft %s as %s.\n", plan.Version, player)
 		return err
+	}
+	task, err := launcher.StartLaunch(ctx, request, engine.LaunchOutput{
+		Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
+		Starting: func(start engine.LaunchStart) error {
+			_, err := fmt.Fprintf(cmd.ErrOrStderr(), "Launching Minecraft %s as %s.\n", start.Version, start.Player)
+			return err
+		},
 	})
+	if err != nil {
+		return err
+	}
+	return task.Wait(context.WithoutCancel(ctx))
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func TestMain(m *testing.M) {
@@ -36,6 +39,15 @@ func TestMain(m *testing.M) {
 			if err := os.WriteFile(filepath.Join("saves", "fixture.txt"), []byte(flags), 0o600); err != nil { // #nosec G703 -- The test subprocess writes a fixed file in its temporary cwd.
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(4)
+			}
+			if os.Getenv("BLOCK_TEST_JAVA_FAIL") == "1" {
+				if _, err := fmt.Fprintln(os.Stdout, "fixture game stdout"); err != nil {
+					os.Exit(5)
+				}
+				if _, err := fmt.Fprintln(os.Stderr, "fixture game stderr"); err != nil {
+					os.Exit(5)
+				}
+				os.Exit(17)
 			}
 			os.Exit(0)
 		}
@@ -87,7 +99,9 @@ func TestLauncherCommands(t *testing.T) {
 		t.Fatalf("unexpected shared plan: %s", out)
 	}
 	runLauncher(t, "auth", "add", "offline", "Alex")
-	runLauncher(t, "launch", "vanilla")
+	if out := runLauncher(t, "launch", "vanilla"); !strings.Contains(out, "Launching Minecraft vanilla as Alex.") {
+		t.Fatalf("missing launch message %q", out)
+	}
 	assertLaunchMarker(t, gameRoot)
 
 	writeFixture(t, filepath.Join(gameRoot, "block.toml"), "this file should not be read")
@@ -103,6 +117,21 @@ func TestLauncherCommands(t *testing.T) {
 	}
 	assertLaunchMarker(t, gameRoot)
 	runLauncher(t, "java", "remove", "test-21")
+
+	t.Setenv("BLOCK_TEST_JAVA_FAIL", "1")
+	out, err = executeDoctorTest(t, "launch", "vanilla")
+	var exit engine.GameExit
+	if !errors.As(err, &exit) || exit.Code != 17 || !strings.Contains(out, "fixture game stdout") ||
+		!strings.Contains(out, "fixture game stderr") {
+		t.Fatalf("launch did not pass through process output and exit status %q, %v", out, err)
+	}
+	if err := os.Remove(filepath.Join(versionDir, "vanilla.jar")); err != nil {
+		t.Fatal(err)
+	}
+	out, err = executeDoctorTest(t, "launch", "vanilla", "--dry-run")
+	if err == nil || !strings.Contains(err.Error(), "missing 1 file(s)") || !strings.Contains(out, "Game directory") {
+		t.Fatalf("dry-run did not show the plan alongside its validation error %q, %v", out, err)
+	}
 }
 
 func runLauncher(t *testing.T, args ...string) string {

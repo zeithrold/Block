@@ -1,10 +1,11 @@
 package cli
 
 import (
+	"context"
 	"errors"
 
 	"github.com/spf13/cobra"
-	"github.com/zeithrold/block/internal/launcher"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 var ErrCheckFailed = errors.New("diagnostic checks failed")
@@ -15,11 +16,17 @@ func newDoctorCommand() *cobra.Command {
 		Use: "doctor <game>", Short: "Diagnose local problems that can affect a game launch",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			workspace, err := currentWorkspace()
+			directory, err := currentDirectory()
 			if err != nil {
 				return err
 			}
-			report, err := workspace.Doctor(cmd.Context(), args[0], java, account)
+			launcher := engine.New(directory)
+			defer launcher.Close()
+			task, err := launcher.StartDoctor(cmd.Context(), engine.LaunchRequest{Version: args[0], Java: java, Account: account})
+			if err != nil {
+				return err
+			}
+			report, err := task.WaitReport(context.WithoutCancel(cmd.Context()))
 			if err != nil {
 				return err
 			}
@@ -37,16 +44,22 @@ func newCheckModsCommand() *cobra.Command {
 		Use: "check", Short: "Check installed mods and locally declared dependencies",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			workspace, err := currentWorkspace()
+			directory, err := currentDirectory()
 			if err != nil {
 				return err
 			}
-			report, err := workspace.CheckMods(cmd.Context(), game)
+			launcher := engine.New(directory)
+			defer launcher.Close()
+			task, err := launcher.StartModCheck(cmd.Context(), game)
+			if err != nil {
+				return err
+			}
+			report, err := task.WaitReport(context.WithoutCancel(cmd.Context()))
 			if err != nil {
 				return err
 			}
 			if len(report) == 0 {
-				report = []launcher.Diagnostic{{Check: "Mods", State: "OK"}}
+				report = []engine.Diagnostic{{Check: "Mods", State: "OK"}}
 			}
 			return printDiagnostics(cmd, report)
 		},
@@ -55,7 +68,7 @@ func newCheckModsCommand() *cobra.Command {
 	return cmd
 }
 
-func printDiagnostics(cmd *cobra.Command, report []launcher.Diagnostic) error {
+func printDiagnostics(cmd *cobra.Command, report []engine.Diagnostic) error {
 	rows := make([][]string, 0, len(report))
 	var failed bool
 	for _, check := range report {

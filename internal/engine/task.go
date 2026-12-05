@@ -74,6 +74,19 @@ func (h TaskHandle) Wait(ctx context.Context) error {
 	}
 }
 
+func taskResult[T any](h TaskHandle) (T, bool) {
+	var zero T
+	select {
+	case <-h.task.done:
+		if h.task.err == nil {
+			result, ok := h.task.result.(T)
+			return result, ok
+		}
+	default:
+	}
+	return zero, false
+}
+
 // Cancel requests cooperative cancellation and reports whether it was accepted.
 func (h TaskHandle) Cancel() bool {
 	h.scheduler.mu.Lock()

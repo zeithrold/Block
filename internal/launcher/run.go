@@ -25,11 +25,19 @@ func (e GameExit) Error() string {
 	return fmt.Sprintf("Minecraft exited with status %d", e.Code)
 }
 
-func (p Plan) Run(ctx context.Context, accountSelector string, stdout, stderr io.Writer, onStart func(player string) error) error {
+type RunOptions struct {
+	Account     string
+	Stdout      io.Writer
+	Stderr      io.Writer
+	BeforeStart func(player string) error
+	AfterStart  func()
+}
+
+func (p Plan) Run(ctx context.Context, options RunOptions) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	account, err := gamesession.Open(accountSelector)
+	account, err := gamesession.Open(options.Account)
 	if err != nil {
 		return err
 	}
@@ -61,8 +69,10 @@ func (p Plan) Run(ctx context.Context, accountSelector string, stdout, stderr io
 	if err != nil {
 		return err
 	}
-	if err := onStart(session.Player); err != nil {
-		return err
+	if options.BeforeStart != nil {
+		if err := options.BeforeStart(session.Player); err != nil {
+			return err
+		}
 	}
 	args, err := p.args(session, natives, injector)
 	if err != nil {
@@ -82,10 +92,16 @@ func (p Plan) Run(ctx context.Context, accountSelector string, stdout, stderr io
 	if session.Type == "legacy" {
 		token = nil
 	}
-	stdoutRedacted := &redactingWriter{out: stdout, token: token, lock: &outputLock}
-	stderrRedacted := &redactingWriter{out: stderr, token: token, lock: &outputLock}
+	stdoutRedacted := &redactingWriter{out: outputWriter(options.Stdout), token: token, lock: &outputLock}
+	stderrRedacted := &redactingWriter{out: outputWriter(options.Stderr), token: token, lock: &outputLock}
 	cmd.Stdout, cmd.Stderr = stdoutRedacted, stderrRedacted
-	err = cmd.Run()
+	err = cmd.Start()
+	if err == nil {
+		if options.AfterStart != nil {
+			options.AfterStart()
+		}
+		err = cmd.Wait()
+	}
 	flushErr := errors.Join(stdoutRedacted.flush(), stderrRedacted.flush())
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -98,6 +114,13 @@ func (p Plan) Run(ctx context.Context, accountSelector string, stdout, stderr io
 		return errors.Join(fmt.Errorf("run Minecraft with Java %q: %w", p.Java.Name, err), flushErr)
 	}
 	return flushErr
+}
+
+func outputWriter(out io.Writer) io.Writer {
+	if out == nil {
+		return io.Discard
+	}
+	return out
 }
 
 func (p Plan) injector() (string, error) {

@@ -64,15 +64,7 @@ func (t ImportTask) SupplyFiles(id InputRequestID, dir string) error {
 }
 
 func (t ImportTask) Result() (ImportResult, bool) {
-	select {
-	case <-t.task.done:
-		if t.task.err == nil {
-			result, ok := t.task.result.(ImportResult)
-			return result, ok
-		}
-	default:
-	}
-	return ImportResult{}, false
+	return taskResult[ImportResult](t.TaskHandle)
 }
 
 // InspectImport previews the import without creating a workspace or installing

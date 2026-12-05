@@ -8,7 +8,7 @@ import (
 	"os/signal"
 
 	"github.com/zeithrold/block/internal/cli"
-	"github.com/zeithrold/block/internal/launcher"
+	"github.com/zeithrold/block/internal/engine"
 )
 
 func main() {
@@ -20,7 +20,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Fprintln(os.Stderr, err)
-		var gameExit launcher.GameExit
+		var gameExit engine.GameExit
 		if errors.As(err, &gameExit) && gameExit.Code > 0 {
 			os.Exit(gameExit.Code)
 		}

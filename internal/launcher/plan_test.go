@@ -106,10 +106,10 @@ func TestLockCoversGameDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Plan{GameDir: gameDir}
-	err = p.Run(t.Context(), "", io.Discard, io.Discard, func(string) error {
+	err = p.Run(t.Context(), RunOptions{BeforeStart: func(string) error {
 		t.Error("game should not start in a locked directory")
 		return nil
-	})
+	}})
 	if err == nil || !strings.Contains(err.Error(), "another Minecraft launch") {
 		t.Fatalf("expected lock conflict, got %v", err)
 	}
